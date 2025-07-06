@@ -1,0 +1,18 @@
+{
+    "configurations": [
+        {
+            "name": "Linux",
+            "includePath": [
+                "${default}",
+                "${workspaceFolder}/**"
+            ],
+            "defines": [
+                "ALGOFW_CHIP_TYPE=ALGOFW_CHIP_TYPE_GCC"
+            ],
+            "cStandard": "c17",
+            "cppStandard": "gnu++17",
+            "configurationProvider": "ms-vscode.makefile-tools"
+        }
+    ],
+    "version": 4
+}

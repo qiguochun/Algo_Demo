@@ -1,0 +1,17 @@
+{
+    "C_Cpp.default.compilerPath": "/usr/bin/gcc",
+    "makefile.makefilePath": "./Makefile",
+    "makefile.extensionOutputFolder":"./.vscode",
+    "makefile.launchConfigurations": [
+        {
+            "cwd": "/home/cat/AlgoFw_Proj/Algo_Demo",
+            "binaryPath": "/home/cat/AlgoFw_Proj/Algo_Demo/Algo_Demo",
+            "binaryArgs": []
+        },
+        {
+            "cwd": "/home/cat/AlgoFw_Proj/Algo_Demo",
+            "binaryPath": "/home/cat/AlgoFw_Proj/Algo_Demo/Algo_Demo_debug",
+            "binaryArgs": []
+        }
+    ]
+}
