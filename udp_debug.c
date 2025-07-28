@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <pthread.h>
 #include <math.h>
+#include <signal.h>
 #include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
 #include <stdlib.h>
 #include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
@@ -17,6 +18,12 @@ ALGOFW_SIGN_IMPORT(grid_cur);
 
 
 void* udp_send_thread(void* arg) {
+    // 屏蔽实时信号，避免usleep被中断
+    sigset_t set;
+    sigemptyset(&set);
+    sigaddset(&set, SIGRTMIN + 2);
+    pthread_sigmask(SIG_BLOCK, &set, NULL);
+    
     // UDP socket 初始化
     int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (sockfd < 0) {
@@ -42,7 +49,10 @@ void* udp_send_thread(void* arg) {
         memcpy(buf + 4 * 1, arg, 4*5);
 
         sendto(sockfd, buf, sizeof(buf), 0, (struct sockaddr*)&servaddr, sizeof(servaddr));
-        usleep(1000); // 延时1ms
+        
+        // 使用nanosleep替代usleep，更不容易被信号中断
+        struct timespec req = {0, 1000000}; // 1ms = 1000000 nanoseconds
+        nanosleep(&req, NULL);
     }
 
     close(sockfd);

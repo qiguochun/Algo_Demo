@@ -2,6 +2,7 @@ CC = gcc
 CFLAGS_DEBUG = -g -Wall -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include
 CFLAGS_RELEASE = -O2 -Wall -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include
 LDFLAGS = ../Algorithm_Framework/build/libAlgorithm_Framework.a
+LDSCRIPT = algo_demo.lds
 TARGET = Algo_Demo
 SRCS = $(wildcard *.c)
 BUILD_DIR = build
@@ -11,7 +12,7 @@ OBJS_RELEASE = $(patsubst %.c,$(BUILD_DIR)/release_%.o,$(SRCS))
 all: release
 
 debug: CFLAGS=$(CFLAGS_DEBUG)
-debug: $(BUILD_DIR) $(TARGET)_debug
+debug: clean $(BUILD_DIR) $(TARGET)_debug
 
 release: CFLAGS=$(CFLAGS_RELEASE)
 release: $(BUILD_DIR) $(TARGET)
@@ -20,10 +21,10 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(TARGET)_debug: $(OBJS_DEBUG)
-	$(CC) -o $@ $^ $(LDFLAGS) -lm -T linker.ld -Wl,-Map,$(BUILD_DIR)/$@.map
+	$(CC) -o $@ $^ $(LDFLAGS) -lm -Wl,-T,algo_demo.lds -Wl,-Map,$(BUILD_DIR)/$@.map
 
 $(TARGET): $(OBJS_RELEASE)
-	$(CC) -o $@ $^ $(LDFLAGS) -lm -T linker.ld -Wl,-Map,$(BUILD_DIR)/$@.map
+	$(CC) -o $@ $^ $(LDFLAGS) -lm -Wl,-T,$(LDSCRIPT) -Wl,-Map,$(BUILD_DIR)/$@.map
 
 $(BUILD_DIR)/debug_%.o: %.c
 	$(CC) $(CFLAGS_DEBUG) -c $< -o $@

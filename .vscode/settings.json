@@ -12,6 +12,11 @@
             "cwd": "/home/cat/AlgoFw_Proj/Algo_Demo",
             "binaryPath": "/home/cat/AlgoFw_Proj/Algo_Demo/Algo_Demo_debug",
             "binaryArgs": []
+        },
+        {
+            "cwd": "/home/djh/work/AlgoFw_Proj/Algo_Demo",
+            "binaryPath": "/home/djh/work/AlgoFw_Proj/Algo_Demo/Algo_Demo_debug",
+            "binaryArgs": []
         }
     ]
 }

@@ -1,4 +1,391 @@
-make.exe all -f d:\work\AlgoFw_Proj\Algo_Demo\Makefile --print-data-base --no-builtin-variables --no-builtin-rules --question
-'make.exe' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���
-���������ļ���
+make all -f /home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile --print-data-base --no-builtin-variables --no-builtin-rules --question
+# GNU Make 4.3
+# Built for x86_64-pc-linux-gnu
+# Copyright (C) 1988-2020 Free Software Foundation, Inc.
+# License GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>
+# This is free software: you are free to change and redistribute it.
+# There is NO WARRANTY, to the extent permitted by law.
+ 
 
+# Make data base, printed on Mon Jul 28 21:43:11 2025
+
+# Variables
+
+# environment
+LC_ALL = C
+# environment
+LC_NAME = zh_CN.UTF-8
+# environment
+LC_NUMERIC = zh_CN.UTF-8
+# environment
+VSCODE_CWD = /home/djh
+# environment
+LC_ADDRESS = zh_CN.UTF-8
+# default
+MAKE_COMMAND := make
+# environment
+VSCODE_HANDLES_SIGPIPE = true
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 3)
+CFLAGS_RELEASE = -O2 -Wall -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include
+# automatic
+@D = $(patsubst %/,%,$(dir $@))
+# environment
+VSCODE_HANDLES_UNCAUGHT_ERRORS = true
+# default
+.VARIABLES := 
+# environment
+PWD = /home/djh/work/AlgoFw_Proj/Algo_Demo
+# automatic
+%D = $(patsubst %/,%,$(dir $%))
+# environment
+XDG_DATA_DIRS = /usr/share/gnome:/usr/local/share:/usr/share:/var/lib/snapd/desktop
+# environment
+OLDPWD = /home/djh/.vscode-server
+# automatic
+^D = $(patsubst %/,%,$(dir $^))
+# automatic
+%F = $(notdir $%)
+# environment
+LANG = C
+# default
+.LOADED := 
+# default
+.INCLUDE_DIRS = /usr/local/include /usr/include /usr/include
+# makefile
+MAKEFLAGS = pqrR
+# makefile
+ 
+CURDIR := /home/djh/work/AlgoFw_Proj/Algo_Demo
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 5)
+LDSCRIPT = algo_demo.lds
+# environment
+LESSOPEN = | /usr/bin/lesspipe %s
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 7)
+SRCS = $(wildcard *.c)
+# environment
+VSCODE_L10N_BUNDLE_LOCATION = vscode-local:/c%3A/Users/91934/.vscode/extensions/ms-ceintl.vscode-language-pack-zh-hans-1.102.2025071609/translations/extensions/vscode.json-language-features.i18n.json
+# automatic
+*D = $(patsubst %/,%,$(dir $*))
+# environment
+MFLAGS = -pqrR
+# default
+.SHELLFLAGS := -c
+# automatic
++D = $(patsubst %/,%,$(dir $+))
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 1)
+MAKEFILE_LIST := /home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile
+# automatic
+@F = $(notdir $@)
+# environment
+SSL_CERT_FILE = /usr/lib/ssl/cert.pem
+# environment
+XDG_SESSION_TYPE = tty
+# automatic
+?D = $(patsubst %/,%,$(dir $?))
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 10)
+OBJS_RELEASE = $(patsubst %.c,$(BUILD_DIR)/release_%.o,$(SRCS))
+# automatic
+*F = $(notdir $*)
+# environment
+DBUS_SESSION_BUS_ADDRESS = unix:path=/run/user/1000/bus
+# environment
+SSL_CERT_DIR = /usr/lib/ssl/certs
+# automatic
+<D = $(patsubst %/,%,$(dir $<))
+# environment
+VSCODE_CLI_REQUIRE_TOKEN = 15ba5978-54a6-42b0-bddf-1e38b1a2600e
+# environment
+VSCODE_NLS_CONFIG = {"userLocale":"zh-cn","osLocale":"zh-cn","resolvedLanguage":"zh-cn","defaultMessagesFile":"/home/djh/.vscode-server/cli/servers/Stable-c306e94f98122556ca081f527b466015e1bc37b0/server/out/nls.messages.json","languagePack":{"translationsConfigFile":"/home/djh/.vscode-server/data/clp/81b89199f95dc7f8a6123adce567118a.zh-cn/tcf.json","messagesFile":"/home/djh/.vscode-server/data/clp/81b89199f95dc7f8a6123adce567118a.zh-cn/c306e94f98122556ca081f527b466015e1bc37b0/nls.messages.json","corruptMarkerFile":"/home/djh/.vscode-server/data/clp/81b89199f95dc7f8a6123adce567118a.zh-cn/corrupted.info"},"locale":"zh-cn","availableLanguages":{"*":"zh-cn"},"_languagePackId":"81b89199f95dc7f8a6123adce567118a.zh-cn","_languagePackSupport":true,"_translationsConfigFile":"/home/djh/.vscode-server/data/clp/81b89199f95dc7f8a6123adce567118a.zh-cn/tcf.json","_cacheRoot":"/home/djh/.vscode-server/data/clp/81b89199f95dc7f8a6123adce567118a.zh-cn","_resolvedLanguagePackCoreLocation":"/home/djh/.vscode-server/data/clp/81b89199f95dc7f8a6123adce567118a.zh-cn/c306e94f98122556ca081f527b466015e1bc37b0","_corruptedFile":"/home/djh/.vscode-server/data/clp/81b89199f95dc7f8a6123adce567118a.zh-cn/corrupted.info"}
+# default
+MAKE_HOST := x86_64-pc-linux-gnu
+# makefile
+SHELL = /bin/sh
+# default
+MAKECMDGOALS := all
+# environment
+SHLVL = 0
+# environment
+MAKELEVEL := 0
+# default
+MAKE = $(MAKE_COMMAND)
+# environment
+PATH = /home/djh/.vscode-server/cli/servers/Stable-c306e94f98122556ca081f527b466015e1bc37b0/server/bin/remote-cli:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin
+# default
+MAKEFILES := 
+# environment
+LANGUAGE = zh_CN:en
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 9)
+OBJS_DEBUG = $(patsubst %.c,$(BUILD_DIR)/debug_%.o,$(SRCS))
+# environment
+LC_MONETARY = zh_CN.UTF-8
+# automatic
+^F = $(notdir $^)
+# environment
+LC_TIME = zh_CN.UTF-8
+# environment
+APPLICATION_INSIGHTS_NO_STATSBEAT = true
+# environment
+SSH_CLIENT = 2409:8a71:ad9:dfe0:a466:7a51:f780:412d 6243 22
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 2)
+CFLAGS_DEBUG = -g -Wall -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include
+# environment
+LC_TELEPHONE = zh_CN.UTF-8
+# environment
+LESSCLOSE = /usr/bin/lesspipe %s %s
+# automatic
+?F = $(notdir $?)
+# environment
+LS_COLORS = 
+# automatic
++F = $(notdir $+)
+# 'override' directive
+GNUMAKEFLAGS := 
+# environment
+BROWSER = /home/djh/.vscode-server/cli/servers/Stable-c306e94f98122556ca081f527b466015e1bc37b0/server/bin/helpers/browser.sh
+# environment
+LOGNAME = djh
+# makefile
+.DEFAULT_GOAL := all
+# environment
+USER = djh
+# default
+MAKE_VERSION := 4.3
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 4)
+LDFLAGS = ../Algorithm_Framework/build/libAlgorithm_Framework.a
+# environment
+DEBUGINFOD_URLS = https://debuginfod.ubuntu.com 
+# environment
+LC_MEASUREMENT = zh_CN.UTF-8
+# environment
+VSCODE_AGENT_FOLDER = /home/djh/.vscode-server
+# environment
+_ = /home/djh/.vscode-server/cli/servers/Stable-c306e94f98122556ca081f527b466015e1bc37b0/server/node
+# environment
+LC_PAPER = zh_CN.UTF-8
+# environment
+XDG_RUNTIME_DIR = /run/user/1000
+# environment
+VSCODE_IPC_HOOK_CLI = /run/user/1000/vscode-ipc-4d23f5f3-787b-4f98-ba0d-568c914d3a4e.sock
+# environment
+XDG_SESSION_CLASS = user
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 8)
+BUILD_DIR = build
+# environment
+HOME = /home/djh
+# environment
+ELECTRON_RUN_AS_NODE = 1
+# environment
+XDG_SESSION_ID = 14
+# environment
+PAPERSIZE = a4
+# default
+.RECIPEPREFIX := 
+# automatic
+<F = $(notdir $<)
+# default
+SUFFIXES := 
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 6)
+TARGET = Algo_Demo
+# default
+ 
+.FEATURES := target-specific order-only second-expansion else-if shortest-stem undefine oneshell nocomment grouped-target extra-prereqs archives jobserver output-sync check-symlink load
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 1)
+CC = gcc
+# environment
+VSCODE_ESM_ENTRYPOINT = vs/workbench/api/node/extensionHostProcess
+# environment
+LC_IDENTIFICATION = zh_CN.UTF-8
+# environment
+SSH_CONNECTION = 2409:8a71:ad9:dfe0:a466:7a51:f780:412d 6243 2409:8a71:ad9:dfe0:8647:9ff:fe3e:9058 22
+# variable set hash-table stats:
+# Load=92/1024=9%, Rehash=0, Collisions=11/144=8%
+
+# Pattern-specific Variable Values
+
+# No pattern-specific variable values.
+
+# Directories
+
+# . (device 66306, inode 58591347): 15 files, no impossibilities.
+
+# 15 files, no impossibilities in 1 directories.
+
+# Implicit Rules
+
+build/debug_%.o: %.c
+#  recipe to execute (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 30):
+	$(CC) $(CFLAGS_DEBUG) -c $< -o $@
+
+build/release_%.o: %.c
+#  recipe to execute (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 33):
+	$(CC) $(CFLAGS_RELEASE) -c $< -o $@
+
+# 2 implicit rules, 0 (0.0%) terminal.
+# Files
+
+# Not a target:
+build/release_platform_mainwhile.o:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+
+Algo_Demo_debug: build/debug_main.o build/debug_platform_10k.o build/debug_platform_mainwhile.o build/debug_udp_debug.o
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+#  recipe to execute (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 24):
+	$(CC) -o $@ $^ $(LDFLAGS) -lm -Wl,-T,algo_demo.lds -Wl,-Map,$(BUILD_DIR)/$@.map
+
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 14)
+debug: CFLAGS = $(CFLAGS_DEBUG)
+debug: clean build Algo_Demo_debug
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+# variable set hash-table stats:
+# Load=1/32=3%, Rehash=0, Collisions=0/2=0%
+
+clean:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+#  recipe to execute (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 36):
+	rm -rf $(BUILD_DIR) $(TARGET) $(TARGET)_debug
+
+# Not a target:
+build/release_udp_debug.o:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+
+# Not a target:
+build/debug_udp_debug.o:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+
+# Not a target:
+build/debug_platform_mainwhile.o:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+
+# Not a target:
+build/debug_main.o:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+
+# Not a target:
+.DEFAULT:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+
+# Not a target:
+build/release_platform_10k.o:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+
+all: release
+#  Command line target.
+#  Implicit rule search has been done.
+#  File does not exist.
+#  File has been updated.
+#  Needs to be updated (-q is set).
+# variable set hash-table stats:
+# Load=0/32=0%, Rehash=0, Collisions=0/5=0%
+
+# Not a target:
+build/debug_platform_10k.o:
+#  Implicit rule search has not been done.
+#  Modification time never checked.
+#  File has not been updated.
+
+build:
+#  Implicit rule search has not been done.
+#  Last modified 2025-07-28 21:42:15.55611927
+#  File has been updated.
+#  Successfully updated.
+#  recipe to execute (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 21):
+	mkdir -p $(BUILD_DIR)
+
+# Not a target:
+main.c:
+#  Implicit rule search has been done.
+#  Last modified 2025-07-28 21:41:24.565754391
+#  File has been updated.
+#  Successfully updated.
+
+Algo_Demo: build/release_main.o build/release_platform_10k.o build/release_platform_mainwhile.o build/release_udp_debug.o
+#  Implicit rule search has not been done.
+#  File does not exist.
+#  File has been updated.
+#  Needs to be updated (-q is set).
+# variable set hash-table stats:
+# Load=0/32=0%, Rehash=0, Collisions=0/5=0%
+#  recipe to execute (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 27):
+	$(CC) -o $@ $^ $(LDFLAGS) -lm -Wl,-T,$(LDSCRIPT) -Wl,-Map,$(BUILD_DIR)/$@.map
+
+# Not a target:
+/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile:
+#  Implicit rule search has been done.
+#  Last modified 2025-07-28 21:43:08.826025748
+#  File has been updated.
+#  Successfully updated.
+
+build/release_main.o: main.c
+#  Implicit rule search has been done.
+#  Implicit/static pattern stem: 'main'
+#  File does not exist.
+#  File has been updated.
+#  Needs to be updated (-q is set).
+# automatic
+# @ := build/release_main.o
+# automatic
+# * := main
+# automatic
+# < := main.c
+# automatic
+# + := main.c
+# automatic
+# % := 
+# automatic
+# ^ := main.c
+# automatic
+# ? := main.c
+# automatic
+# | := 
+# variable set hash-table stats:
+# Load=8/32=25%, Rehash=0, Collisions=6/15=40%
+#  recipe to execute (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 33):
+	$(CC) $(CFLAGS_RELEASE) -c $< -o $@
+
+# makefile (from '/home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile', line 17)
+release: CFLAGS = $(CFLAGS_RELEASE)
+release: build Algo_Demo
+#  Implicit rule search has been done.
+#  File does not exist.
+#  File has been updated.
+#  Needs to be updated (-q is set).
+# variable set hash-table stats:
+# Load=1/32=3%, Rehash=0, Collisions=0/7=0%
+
+# files hash-table stats:
+# Load=19/1024=2%, Rehash=0, Collisions=0/55=0%
+# VPATH Search Paths
+
+# No 'vpath' search paths.
+
+# No general ('VPATH' variable) search path.
+
+# strcache buffers: 1 (0) / strings = 37 / storage = 550 B / avg = 14 B
+# current buf: size = 8162 B / used = 550 B / count = 37 / avg = 14 B
+
+# strcache performance: lookups = 63 / hit rate = 41%
+# hash-table stats:
+# Load=37/8192=0%, Rehash=0, Collisions=0/63=0%
+# Finished Make data base on Mon Jul 28 21:43:11 2025
+
+ 

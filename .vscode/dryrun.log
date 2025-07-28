@@ -1,4 +1,6 @@
-make.exe -f d:\work\AlgoFw_Proj\Algo_Demo\Makefile --dry-run --always-make --keep-going --print-directory
-'make.exe' �����ڲ����ⲿ���Ҳ���ǿ����еĳ���
-���������ļ���
-
+make debug -f /home/djh/work/AlgoFw_Proj/Algo_Demo/Makefile --dry-run --keep-going --print-directory
+make: Entering directory '/home/djh/work/AlgoFw_Proj/Algo_Demo'
+rm -rf build Algo_Demo Algo_Demo_debug
+ 
+make: Leaving directory '/home/djh/work/AlgoFw_Proj/Algo_Demo'
+ 
