@@ -1,0 +1,57 @@
+# CPU隔离和中断优化的内核启动参数配置
+# 将这些参数添加到 /etc/default/grub 的 GRUB_CMDLINE_LINUX 中
+
+# ==================== 基本CPU隔离 ====================
+# 隔离CPU9,10,11，只允许手动调度的任务运行
+isolcpus=9,10,11
+
+# 在CPU9,10,11上禁用周期性时钟中断（tickless）
+nohz_full=9,10,11
+
+# 将RCU回调任务从隔离CPU上移除
+rcu_nocbs=9,10,11
+
+# ==================== 中断和调度优化 ====================
+# 禁用CPU1,2,3上的IRQ balance
+irqaffinity=0
+
+# 设置默认中断亲和性到CPU0
+default_irq_smp_affinity=1
+
+# 禁用CPU频率调节
+intel_pstate=disable
+cpufreq.default_governor=performance
+
+# ==================== 内存和缓存优化 ====================
+# 禁用transparent huge pages
+transparent_hugepage=never
+
+# 设置NUMA策略
+numa_balancing=disable
+
+# ==================== 实时性优化 ====================
+# 启用高分辨率定时器
+hrtimer_force_nohz=1
+
+# 减少内核抢占
+preempt=none
+
+# 或者启用完全抢占（用于RT内核）
+# preempt=rt
+
+# ==================== 电源管理 ====================
+# 禁用CPU idle states
+intel_idle.max_cstate=0
+processor.max_cstate=0
+
+# 禁用CPU power management
+intel_pstate=disable
+
+# ==================== 示例完整配置 ====================
+# GRUB_CMDLINE_LINUX="isolcpus=9,10,11 nohz_full=9,10,11 rcu_nocbs=9,10,11 irqaffinity=0 intel_pstate=disable transparent_hugepage=never numa_balancing=disable"
+
+# ==================== 应用方法 ====================
+# 1. 编辑 /etc/default/grub
+# 2. 将所需参数添加到 GRUB_CMDLINE_LINUX
+# 3. 运行 sudo update-grub 或 sudo grub-mkconfig -o /boot/grub/grub.cfg
+# 4. 重启系统

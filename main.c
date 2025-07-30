@@ -6,286 +6,138 @@
 #include <sys/socket.h>
 #include <pthread.h>
 #include <math.h>
-#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
 #include <stdlib.h>
-#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
-#include "Demo_Config.h"
 #include <signal.h>
 #include <time.h>
+#include "config_manager.h"
+#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
+#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_BiquadLpf2.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
+#include "Demo_Config.h"
+#include "platform/timer_solutions.h"
 
-
-ALGOFW_PLATFORM_IMPORT(main_while);
+// ALGOFW_PLATFORM_IMPORT(main_while);
 ALGOFW_PLATFORM_IMPORT(timer10k);
 
 ALGOFW_SIGN_IMPORT(grid_vol);
 ALGOFW_SIGN_IMPORT(grid_cur);
-
-ALGOFW_COMP_SIGSIN_P_VAR_CREATE(sigsin, 0.5f * 2.0f * 3.1415926f, 325.0f, 200.0f);
-ALGOFW_COMP_SIGSIN_P_VAR_CREATE(sigsin_irq, 0.5f * 2.0f * 3.1415926f, 325.0f, 10000.0f);
-
-typedef struct {
-    float a0, a1, a2;
-    float b1, b2;
-    float x1, x2;
-    float y1, y2;
-} BiquadLPF2_t;
-
-BiquadLPF2_t lpf;
-
-// ³õÊ¼»¯¶þ½×µÍÍ¨ÂË²¨Æ÷
-/**
- * @brief ³õÊ¼»¯¶þ½×µÍÍ¨ÂË²¨Æ÷½á¹¹Ìå¡£
- *
- * ±¾º¯Êý¸ù¾Ý²ÉÑùÆµÂÊ¡¢½ØÖ¹ÆµÂÊºÍÆ·ÖÊÒòÊý(Q)ÉèÖÃ¶þ½×µÍÍ¨ÂË²¨Æ÷µÄÏµÊýºÍÄÚ²¿×´Ì¬¡£
- *
- * @param lpf Ö¸Ïò BiquadLPF2_t ÂË²¨Æ÷½á¹¹ÌåµÄÖ¸Õë¡£
- * @param fs  ²ÉÑùÆµÂÊ£¨Hz£©¡£
- * @param fc  ½ØÖ¹ÆµÂÊ£¨Hz£©¡£
- * @param Q   Æ·ÖÊÒòÊý£¬¿ØÖÆÂË²¨Æ÷µÄÐ³ÕñÌØÐÔ¡£
- */
-void BiquadLPF2_Init(BiquadLPF2_t* lpf, float fs, float fc, float Q) {
-    float w0 = 2.0f * M_PI * fc / fs;
-    float alpha = sinf(w0) / (2.0f * Q);
-    float cosw0 = cosf(w0);
-
-    float b0 = (1.0f - cosw0) / 2.0f;
-    float b1 = 1.0f - cosw0;
-    float b2 = (1.0f - cosw0) / 2.0f;
-    float a0 = 1.0f + alpha;
-    float a1 = -2.0f * cosw0;
-    float a2 = 1.0f - alpha;
-
-    lpf->a0 = b0 / a0;
-    lpf->a1 = b1 / a0;
-    lpf->a2 = b2 / a0;
-    lpf->b1 = a1 / a0;
-    lpf->b2 = a2 / a0;
-    lpf->x1 = lpf->x2 = 0.0f;
-    lpf->y1 = lpf->y2 = 0.0f;
-}
-
-// ¶þ½×µÍÍ¨ÂË²¨Æ÷´¦Àíº¯Êý
-float BiquadLPF2_Process(BiquadLPF2_t* lpf, float x) {
-    float y = lpf->a0 * x + lpf->a1 * lpf->x1 + lpf->a2 * lpf->x2
-        - lpf->b1 * lpf->y1 - lpf->b2 * lpf->y2;
-    lpf->x2 = lpf->x1;
-    lpf->x1 = x;
-    lpf->y2 = lpf->y1;
-    lpf->y1 = y;
-    return y;
-}
-
-typedef struct pwr_cla_compute_stru_t
-{
-    float vol_in;                // Input: Sine Signal
-    float vol_in_last;
-    float vol_delta;
-    float vol_delta_last;
-    float vol_pp;
-    float vol_filter;
-
-    float vol_rms;            // Output: RMS Value
-    float vol_avg;            // Output: Average Value
-    float vol_ema;            // Output: Exponential Moving Average Value
-    // internal variables
-    float vol_acc_avg;
-    float vol_acc_rms;
-    float vol_acc_ema;
-    float vol_acc_rms_sqrt;
-    float vol_sample_norm;    // normalized value of current sample
-
-    float sample_freq;        // Input: Signal Sampling Freq
-    float threshold;        // Input: Voltage level corresponding to zero i/p
-    float sig_freq;            // Output: Signal Freq
-    float inv_nsamples;
-    float inv_sqrt_nsamples;
-    float max;
-
-    float zcd;                // Output: Zero Cross detected
-    float zcd_count;                // Output: Zero Cross detected
-    float prev_sign;
-    float curr_sign;
-    float nsamples;            // samples in half cycle input waveform
-    float nsamples_min;
-    float nsamples_max;
-    float max_freq;
-    float compute_complete;
-    float sign; //ÎÞ¹¦¹¦ÂÊ·ûºÅ
-} PwrClaCompute_t;
-
-void RmsPwrClaCalcStep(PwrClaCompute_t* data, float vol_input)
-{
-    float sign = 1.0f;
-    float isnsamples = 0.0f;
-    data->vol_in = vol_input;
-    // data->vol_filter=data->vol_filter*0.995+data->vol_in*0.005;
-    data->vol_filter = BiquadLPF2_Process(&lpf, data->vol_in);
-    data->vol_delta = data->vol_filter - data->vol_in_last;
-    data->vol_in_last = data->vol_filter;
-
-    if ((data->vol_delta > 0 && data->vol_delta_last < 0)
-        || (data->vol_delta < 0 && data->vol_delta_last>0)
-        || (data->vol_delta == 0)) {
-        data->vol_pp = fabs(data->vol_filter);
-    }
-    // if (data->vol_delta < 0 && data->vol_delta_last>0) {
-    //     data->vol_pp = -1;
-    // }
-    data->vol_delta_last = data->vol_delta;
-
-
-    data->sign = sign;
-
-    data->vol_sample_norm = data->vol_in * data->vol_in;
-    if (data->vol_in > data->threshold) {
-        data->curr_sign = 1.0f;
-    } else {
-        data->curr_sign = 0.0f;
-    }
-
-    if (data->compute_complete >= 1.0f) {
-        // data->sig_freq = 0;
-        data->vol_acc_avg = 0.0f;
-        data->vol_acc_rms = 0.0f;
-        data->nsamples = 0.0f;
-        data->zcd_count = 0.0f;
-        data->compute_complete = 0.0f;
-    }
-    if (((data->prev_sign != data->curr_sign) && (data->curr_sign == 1.0f)) || (data->nsamples >= data->nsamples_max)) {
-        data->zcd_count = data->zcd_count + 1.0f;
-        if (data->nsamples_min < data->nsamples) {
-            isnsamples = (1.0f / data->nsamples);
-            data->inv_sqrt_nsamples = sqrtf(data->nsamples);
-            data->vol_acc_rms_sqrt = sqrtf(data->vol_acc_rms);
-            data->sig_freq = (data->sample_freq * isnsamples) * data->zcd_count;
-            data->vol_rms = 1.0f / data->inv_sqrt_nsamples * data->vol_acc_rms_sqrt;
-            data->vol_avg = data->vol_acc_avg * isnsamples;
-            data->compute_complete = 2.0f;
-        }
-    }
-    data->nsamples = data->nsamples + 1.0f;
-    data->vol_acc_rms = data->vol_acc_rms + data->vol_sample_norm;
-    data->vol_acc_avg = data->vol_acc_avg + data->vol_in;
-    data->prev_sign = data->curr_sign;
-}
-
-void RmsPwrClaInit(PwrClaCompute_t* data, float compute_freq, float low_freq, float high_freq, float ac_period)
-{
-    data->sample_freq = compute_freq;
-    data->threshold = 0.0f;
-    data->nsamples_max = data->sample_freq / (low_freq)*ac_period;
-    data->nsamples_min = data->sample_freq / (high_freq)*ac_period;
-    data->nsamples = 0.0f;
-    data->vol_acc_avg = 0.0f;
-    data->vol_acc_rms = 0.0f;
-    data->zcd_count = 0.0f;
-    data->compute_complete = 0.0f;
-}
-
-PwrClaCompute_t pll;
-
-void* platform_main_while_thread(void* argv)
-{
-    sigset_t set;
-    sigemptyset(&set);
-    sigaddset(&set, SIGRTMIN + 2);
-    pthread_sigmask(SIG_BLOCK, &set, NULL);
-    AlgoFw_Platform_t* platform = ALGOFW_PLATFORM_GET_FROM_NAME(main_while);
-    while (1) {
-
-        AlgoFw_Platform_Run(platform);
-        usleep(5000);
-    }
-}
+ALGOFW_SIGN_IMPORT(grid_cur_pll);
+ALGOFW_SIGN_IMPORT(grid_cur_rms);
 
 int main(int argc, char* argv[]) {
     // Check if the correct number of arguments is provided
     algo_int8_t AlgoFw_Core_Init(void);
     AlgoFw_Core_Init();
 
-    RmsPwrClaInit(&pll, 200, 0.4, 0.6, 1);
-    BiquadLPF2_Init(&lpf, 200, 0.5, 0.707);
-
     AlgoFw_Platform_t* platform;
-    platform = ALGOFW_PLATFORM_GET_FROM_NAME(main_while);
-    printf("platform Name: %s\n", platform->desc->name);
-    for (const AlgoFw_SignDesc_t* i = platform->desc->sign_begin; i <= platform->desc->sign_end; i++) {
-        printf("    Sign Name: %s\n", i->name);
-    }
 
     platform = ALGOFW_PLATFORM_GET_FROM_NAME(timer10k);
     printf("platform Name: %s\n", platform->desc->name);
-    for (const AlgoFw_SignDesc_t* i = platform->desc->sign_begin; i <= platform->desc->sign_end; i++) {
+    for(const AlgoFw_SignDesc_t* i = platform->desc->sign_begin; i <= platform->desc->sign_end; i++) {
         printf("    Sign Name: %s\n", i->name);
     }
 
-    // Æô¶¯UDP·¢ËÍÏß³Ì
+    // å¯åŠ¨UDPå‘é€çº¿ç¨‹
     pthread_t udp_thread;
     void* udp_send_thread(void* arg);
 
     algo_float32_t debug_cache[UDP_DATA_COUNT * 4] = { 0 };
 
-    // pthread_create(&udp_thread, NULL, udp_send_thread, debug_cache);
+    pthread_create(&udp_thread, NULL, udp_send_thread, debug_cache);
     // pthread_create(&udp_thread, NULL, platform_main_while_thread, NULL);
 
-    // ¿ÉÒÔÑ¡Ôñ pthread_join(udp_thread, NULL); µÈ´ýÏß³Ì½áÊø£¬»òÈÃÖ÷Ïß³Ì¼ÌÐø×öÆäËûÊÂ
-    void setup_10k_timer();
-    setup_10k_timer();
+    // å¯ä»¥é€‰æ‹© pthread_join(udp_thread, NULL); ç­‰å¾…çº¿ç¨‹ç»“æŸï¼Œæˆ–è®©ä¸»çº¿ç¨‹ç»§ç»­åšå…¶ä»–äº‹
+
+    // é€‰æ‹©å®šæ—¶å™¨æ–¹æ¡ˆï¼š
+    // æ–¹æ¡ˆ1ï¼šåŽŸå§‹ä¿¡å·å®šæ—¶å™¨ï¼ˆæŠ–åŠ¨è¾ƒå¤§ï¼‰
+    // void setup_10k_timer();
+    // setup_10k_timer();
+
+    // æ–¹æ¡ˆ2ï¼šTimerFD + epollï¼ˆæŽ¨èï¼ŒæŠ–åŠ¨è¾ƒå°ï¼‰
+    int setup_timerfd_10k_timer();
+    void stop_timerfd_10k_timer();
+    setup_timerfd_10k_timer();
+
+    // æ–¹æ¡ˆ3ï¼šå¿™ç­‰å¾…å®šæ—¶å™¨ï¼ˆæœ€ä½ŽæŠ–åŠ¨ï¼Œä½†CPUå ç”¨é«˜ï¼‰
+    // int setup_busywait_10k_timer();
+    // void stop_busywait_10k_timer();
+    // setup_busywait_10k_timer();
+
+    printf("High precision timer started. Press Ctrl+C to stop.\n");
 
     // sigset_t set;
     // sigemptyset(&set);
     // sigaddset(&set, SIGRTMIN + 2);
     // pthread_sigmask(SIG_BLOCK, &set, NULL);
+    
+    // ä»Žé…ç½®æ–‡ä»¶åŠ è½½ä¿¡å·å‚æ•°
+    float a = 230.0f;  // é»˜è®¤å€¼
+    float f = 50.0f;   // é»˜è®¤å€¼
+    get_config_value("config.json", "signal", "sigVol", &a);
+    get_config_value("config.json", "signal", "sigFreq", &f);
+    if (load_config("config.json", &a, &f) != 0) {
+        printf("Warning: Using default values - a=%.2f, f=%.2f\n", a, f);
+    }
+    
+    while(1) {
+        // ä¸»çº¿ç¨‹åšä¸€äº›è½»é‡çº§çš„ç›‘æŽ§å·¥ä½œ
 
-    while (1) {
-        // Ö÷Ïß³Ì¿ÉÒÔ×öÆäËûÊÂÇé£¬»òÖ±½Ósleep
+        // æ¯ç§’æ‰“å°ä¸€æ¬¡çŠ¶æ€
+        // printf("Grid voltage: %.2f, Grid current: %.2f\n", debug_cache[0], debug_cache[1]);
 
-        debug_cache[0] = ALGOFW_SIGN_GET_FROM_NAME(grid_vol)->output.signs[0].f32;
-        debug_cache[1]=ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->output.signs[0].f32;
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        printf("%d\n",platform->run_period.nsec);
-        struct timespec req = {1, 0}; // 1 second = 1Ãë + 0ÄÉÃë
-        nanosleep(&req, NULL);
+        // printf("%d   %d\n", platform->run_period.nsec,platform->run_time.nsec);
+        static time_t last_change_time = 0;
+        time_t current_time = time(NULL);
+        static int direction = 1; // 1 for increasing, -1 for decreasing
+        static int directionf = 1; // 1 for increasing, -1 for decreasing
+
+        if(current_time - last_change_time >= 1) {
+            if(direction == 1) {
+                a += 5.0f;
+                if(a >= 270.0f) {
+                    direction = -1;
+                }
+            } else {
+                a -= 5.0f;
+                if(a <= 150.0f) {
+                    direction = 1;
+                }
+            }
+
+            if(directionf == 1) {
+                f += 1.0f;
+                if(f >= 58.0f) {
+                    directionf = -1;
+                }
+            } else {
+                f -= 1.0f;
+                if(f <= 42.0f) {
+                    directionf = 1;
+                }
+            }
+            last_change_time = current_time;
+            ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32 = f * 2.0f * 3.14159265f;
+            // ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->amplitude.f32 = a * 1.414f;
+            
+            // ä¿å­˜æ›´æ–°åŽçš„é…ç½®åˆ°æ–‡ä»¶
+            // save_config("config.json", a, f);
+        }
+
+        sleep(1);  // ä¸»çº¿ç¨‹ä¼‘çœ 1ç§’
     }
 
     return 0;
 }
 
-AlgoFw_Sign_t sign0 = {
-    .component = (ALgoFw_Component_t*)&sigsin,
-    .input = NULL
-};
-AlgoFw_Sign_t sign1 = {
-    .component = (ALgoFw_Component_t*)&sigsin_irq,
-    .input = NULL
-};
-AlgoFw_Sign_t sign2;
-AlgoFw_Sign_t sign3;
-AlgoFw_Sign_t sign4;
-AlgoFw_Sign_t sign5;
-AlgoFw_Sign_t sign6;
-AlgoFw_Sign_t sign7;
-AlgoFw_Sign_t sign8;
-
-ALGOFW_SIGN_F_REGISTER(&sign6, moto_vol, main_while, 2);
-ALGOFW_SIGN_F_REGISTER(&sign7, moto_cur, timer10k, 2);
-ALGOFW_SIGN_P_VAR_REGISTER(&sign0, grid_vol, main_while, 0);
-ALGOFW_SIGN_P_VAR_REGISTER(&sign1, grid_cur, timer10k, 0);
-ALGOFW_SIGN_F_REGISTER(&sign3, load_vol, main_while, 1);
-ALGOFW_SIGN_F_REGISTER(&sign4, load_cur, timer10k, 1);
-
 void AlgoFw_Clock_GetTime(AlgoFw_TimeSpec_t* timeSpec)
 {
-    // Ä¬ÈÏÊµÏÖÎª¿Õ£¬×ÓÏµÍ³¿ÉÒÔÖØÔØ´Ëº¯ÊýÒÔÌá¹©¾ßÌåµÄÊ±¼ä»ñÈ¡Âß¼­
-    // ÀýÈç£¬¿ÉÒÔÊ¹ÓÃÏµÍ³Ê±ÖÓ»òÆäËû¼ÆÊ±Æ÷À´»ñÈ¡µ±Ç°Ê±¼ä
-    // ÕâÀï¿ÉÒÔÌí¼ÓÈÕÖ¾»òµ÷ÊÔÐÅÏ¢ÒÔ±ã¸ú×Ùµ÷ÓÃÇé¿ö
+    // é»˜è®¤å®žçŽ°ä¸ºç©ºï¼Œå­ç³»ç»Ÿå¯ä»¥é‡è½½æ­¤å‡½æ•°ä»¥æä¾›å…·ä½“çš„æ—¶é—´èŽ·å–é€»è¾‘
+    // ä¾‹å¦‚ï¼Œå¯ä»¥ä½¿ç”¨ç³»ç»Ÿæ—¶é’Ÿæˆ–å…¶ä»–è®¡æ—¶å™¨æ¥èŽ·å–å½“å‰æ—¶é—´
+    // è¿™é‡Œå¯ä»¥æ·»åŠ æ—¥å¿—æˆ–è°ƒè¯•ä¿¡æ¯ä»¥ä¾¿è·Ÿè¸ªè°ƒç”¨æƒ…å†µ
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    timeSpec->sec = ts.tv_sec%0xFFFFFFFF; // 32-bit seconds
-    // È·±£ÄÉÃë²¿·ÖÔÚ32Î»·¶Î§ÄÚ
-    if (ts.tv_nsec < 0 || ts.tv_nsec >= 1000000000) {
-        ts.tv_nsec = 0; // Èç¹ûÄÉÃëÖµ²»ºÏ·¨£¬ÉèÖÃÎª0
-    }
+    timeSpec->sec = ts.tv_sec % 0xFFFFFFFF; // 32-bit seconds
     timeSpec->nsec = ts.tv_nsec;
 }

@@ -1,0 +1,10 @@
+{
+	"signal":	{
+		"sigVol":	190,
+		"sigFreq":	52
+	},
+	"description":	{
+		"sigVol":	"Signal volume level (range: 0.0 - 10.0)",
+		"sigFreq":	"Signal frequency in Hz (range: 1 - 100000)"
+	}
+}

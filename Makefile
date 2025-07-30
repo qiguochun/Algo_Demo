@@ -1,13 +1,13 @@
 CC = gcc
 CFLAGS_DEBUG = -g -Wall -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include
 CFLAGS_RELEASE = -O2 -Wall -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include
-LDFLAGS = ../Algorithm_Framework/build/libAlgorithm_Framework.a
+LDFLAGS = ../Algorithm_Framework/build/libAlgorithm_Framework.a -L/usr/local/lib -lcjson
 LDSCRIPT = algo_demo.lds
 TARGET = Algo_Demo
-SRCS = $(wildcard *.c)
+SRCS = $(wildcard *.c) $(wildcard platform/*.c)
 BUILD_DIR = build
-OBJS_DEBUG = $(patsubst %.c,$(BUILD_DIR)/debug_%.o,$(SRCS))
-OBJS_RELEASE = $(patsubst %.c,$(BUILD_DIR)/release_%.o,$(SRCS))
+OBJS_DEBUG = $(patsubst %.c,$(BUILD_DIR)/debug_%.o,$(notdir $(SRCS)))
+OBJS_RELEASE = $(patsubst %.c,$(BUILD_DIR)/release_%.o,$(notdir $(SRCS)))
 
 all: release
 
@@ -29,7 +29,13 @@ $(TARGET): $(OBJS_RELEASE)
 $(BUILD_DIR)/debug_%.o: %.c
 	$(CC) $(CFLAGS_DEBUG) -c $< -o $@
 
+$(BUILD_DIR)/debug_%.o: platform/%.c
+	$(CC) $(CFLAGS_DEBUG) -c $< -o $@
+
 $(BUILD_DIR)/release_%.o: %.c
+	$(CC) $(CFLAGS_RELEASE) -c $< -o $@
+
+$(BUILD_DIR)/release_%.o: platform/%.c
 	$(CC) $(CFLAGS_RELEASE) -c $< -o $@
 
 clean:

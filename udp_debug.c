@@ -11,20 +11,31 @@
 #include <stdlib.h>
 #include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
 #include "Demo_Config.h"
+#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
+#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
+#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
+#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_BiquadLpf2.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
 
+
+ALGOFW_PLATFORM_IMPORT(timer10k);
 
 ALGOFW_SIGN_IMPORT(grid_vol);
 ALGOFW_SIGN_IMPORT(grid_cur);
+ALGOFW_SIGN_IMPORT(grid_cur_pll);
+ALGOFW_SIGN_IMPORT(grid_cur_rms);
 
 
 void* udp_send_thread(void* arg) {
-    // ÆÁ±ÎÊµÊ±ĞÅºÅ£¬±ÜÃâusleep±»ÖĞ¶Ï
+    // å±è”½å®æ—¶ä¿¡å·ï¼Œé¿å…usleepè¢«ä¸­æ–­
     sigset_t set;
     sigemptyset(&set);
     sigaddset(&set, SIGRTMIN + 2);
     pthread_sigmask(SIG_BLOCK, &set, NULL);
     
-    // UDP socket ³õÊ¼»¯
+    // UDP socket åˆå§‹åŒ–
     int sockfd = socket(AF_INET, SOCK_DGRAM, 0);
     if (sockfd < 0) {
         perror("socket creation failed");
@@ -34,25 +45,39 @@ void* udp_send_thread(void* arg) {
     struct sockaddr_in servaddr;
     memset(&servaddr, 0, sizeof(servaddr));
     servaddr.sin_family = AF_INET;
-    servaddr.sin_port = htons(12345); // Ä¿±ê¶Ë¿Ú
-    servaddr.sin_addr.s_addr = inet_addr("192.168.1.101"); // Ä¿±êIP
+    servaddr.sin_port = htons(1347); // ç›®æ ‡ç«¯å£
+    servaddr.sin_addr.s_addr = inet_addr("127.0.0.1"); // ç›®æ ‡IP
 
-    unsigned char buf[4 + 4 * UDP_DATA_COUNT + 4] = { 0 };
-    buf[4 * (UDP_DATA_COUNT + 1) + 0] = 0x00;
-    buf[4 * (UDP_DATA_COUNT + 1) + 1] = 0x00;
-    buf[4 * (UDP_DATA_COUNT + 1) + 2] = 0x80;
-    buf[4 * (UDP_DATA_COUNT + 1) + 3] = 0x7F;
+    unsigned char buf[4 * UDP_DATA_COUNT + 4] = { 0 };
+    buf[4 * (UDP_DATA_COUNT) + 0] = 0x00;
+    buf[4 * (UDP_DATA_COUNT) + 1] = 0x00;
+    buf[4 * (UDP_DATA_COUNT) + 2] = 0x80;
+    buf[4 * (UDP_DATA_COUNT) + 3] = 0x7F;
+
+    float* debug_cache=buf;
 
     while (1) {
 
-        // ¹¹ÔìÊı¾İ°ü£ºÇ°4×Ö½ÚÎª0x00£¬ºó¸úsinValue£¬pll.vol_rms£¬×îºó¼Ó4×Ö½Ú0x00,0x00,0x80,0x7F
-        memcpy(buf + 4 * 1, arg, 4*5);
+        // æ„é€ æ•°æ®åŒ…ï¼šå‰4å­—èŠ‚ä¸º0x00ï¼Œåè·ŸsinValueï¼Œpll.vol_rmsï¼Œæœ€ååŠ 4å­—èŠ‚0x00,0x00,0x80,0x7F
+        // memcpy(buf, arg, 4*UDP_DATA_COUNT);
+        debug_cache[ 0] = ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->output.signs[0].f32;
+        debug_cache[ 1] = ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->output.f32;
+        debug_cache[ 2] = 0;
+        debug_cache[ 3] = ((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component))->sig_freq.f32;
+        debug_cache[ 4] = ((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component))->w.f32;
+        debug_cache[ 5] = ((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component))->kalman.state.angle;
+        debug_cache[ 6] = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32;
+        debug_cache[ 7] = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->d_filter.f32;
+        debug_cache[ 8] = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->f_filter.f32;
+        debug_cache[ 9] = 0;
+        debug_cache[10] = ((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component))->vol_rms.f32;
+        debug_cache[11] = 0;
 
         sendto(sockfd, buf, sizeof(buf), 0, (struct sockaddr*)&servaddr, sizeof(servaddr));
         
-        // Ê¹ÓÃnanosleepÌæ´úusleep£¬¸ü²»ÈİÒ×±»ĞÅºÅÖĞ¶Ï
+        // ä½¿ç”¨nanosleepæ›¿ä»£usleepï¼Œæ›´ä¸å®¹æ˜“è¢«ä¿¡å·ä¸­æ–­
         struct timespec req = {0, 1000000}; // 1ms = 1000000 nanoseconds
-        nanosleep(&req, NULL);
+        usleep(100);
     }
 
     close(sockfd);

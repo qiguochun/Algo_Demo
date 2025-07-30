@@ -1,0 +1,39 @@
+#include <stdlib.h>
+#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
+#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
+#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
+#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_BiquadLpf2.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
+
+ALGOFW_PLATFORM_IMPORT(timer10k);
+
+ALGOFW_COMP_SIGSIN_P_VAR_CREATE(sigsin, 0.5f * 2.0f * 3.1415926f, 325.0f, 200.0f);
+ALGOFW_COMP_SIGSIN_P_VAR_CREATE(sigsin_irq, 50.0f * 2.0f * 3.1415926f, 325.0f, 20000.0f);
+
+
+ALGOFW_COMP_RMS_F32_CREATE(grid_vol_rms, 20000, 0, 40, 60, 1);
+
+ALGOFW_COMP_BIQUADLPF2_F32_CREATE(grid_cur_filter, 20000, 50.0f, 0.707f);
+
+ALGOFW_COMP_PLL_F32_CREATE(grid_cur_pll,50.0f*2.0f*3.1415926f,0.00005f);
+
+AlgoFw_Sign_t sign1 = {
+    .component = (ALgoFw_Component_t*)&sigsin_irq,
+    .input = NULL
+};
+
+AlgoFw_Sign_t sign2 = {
+    .component = (ALgoFw_Component_t*)&grid_cur_pll,
+    .input = (sigsin_irq.output),
+};
+
+AlgoFw_Sign_t sign3 = {
+    .component = (ALgoFw_Component_t*)&grid_vol_rms,
+    .input = (sigsin_irq.output)
+};
+
+ALGOFW_SIGN_P_VAR_REGISTER(&sign1, grid_cur, timer10k, 0);
+ALGOFW_SIGN_F_REGISTER(&sign3, grid_cur_rms, timer10k, 1);
+ALGOFW_SIGN_F_REGISTER(&sign2, grid_cur_pll, timer10k, 1);
