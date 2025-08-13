@@ -19,7 +19,9 @@
 #include <AlgoFw_Comp_SigSin.h>
 #include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
 #include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
-
+#include "../../Algorithm_Framework/AlgoFw/package/sim_inv/sim_inv.h"
+#include "../../Algorithm_Framework/AlgoFw/package/sim_pv/sim_pv.h"
+#include "../mppt.h"
 ALGOFW_SIGN_IMPORT(grid_cur);
 ALGOFW_SIGN_IMPORT(grid_cur_pll);
 ALGOFW_SIGN_IMPORT(grid_cur_rms);
@@ -86,6 +88,9 @@ static int epoll_fd = -1;
 static pthread_t timer_thread_id;
 static volatile int timer_running = 0;
 
+Sim_Inv_t buck = { 0 };
+SimPV_Params_t pv_sim;
+MPPT_Controller_t g_mppt_ctrl = {0};
 // static AlgoFw_Platform_t _pfm;
 
 // #define DEBUG_TIMER_JITTER
@@ -122,6 +127,50 @@ void* high_precision_timer_thread(void* arg) {
     clock_gettime(CLOCK_MONOTONIC, &start_time);
     float a = 230.0f; // 初始振幅
     float f = 50.0f; // 初始频率
+
+    // buck.VBus = F32_TO_UN(400.0f);        // 输入电压24V
+    // buck.L = F32_TO_UN(220e-6f);        // 电感220uH
+    // buck.C = F32_TO_UN(1000e-6f);       // 电容1000uF
+    // buck.Rload = F32_TO_UN(8.0f);       // 负载电阻8Ω
+    // buck.Ts = F32_TO_UN(10e-6f);        // 采样时间10us
+    // buck.DutyCycle = F32_TO_UN(0.5f);   // 占空比50%
+
+    // 设置参数
+
+    algo_float32_t VBus_input = 400.0f;  // 输入母线电压 400V
+    algo_float32_t CBus = 2200e-6f;      // 母线电容 2200μF
+    algo_float32_t RBus = 1.0f;          // 母线内阻 0.1Ω (模拟电源内阻)
+    algo_float32_t L = 640e-6f;            // 滤波电感 1mH
+    algo_float32_t C = 34e-6f;           // 滤波电容 10μF
+    algo_float32_t Rload = 50.0f;        // 负载电阻 50Ω
+    algo_float32_t Ts = 1 / 20000.0f;           // 采样时间 10μs (100kHz)
+    algo_float32_t Rds_on = 0.01f;       // 开关管导通电阻 10mΩ
+    algo_float32_t Vf_diode = 0.7f;      // 二极管正向压降 0.7V
+
+
+    // 初始化逆变器模拟器
+    // Sim_Inv_Init(&buck, VBus, L, C, Rload, Ts, Rds_on, Vf_diode);
+    Sim_Inv_Init(&buck, VBus_input, CBus, RBus, L, C, Rload, Ts, Rds_on, Vf_diode);
+
+    SimPV_Init(&pv_sim);
+    SimPV_SetParams(&pv_sim, 
+                    3000.0f,  // 额定功率 300W
+                    350.0f,   // 开路电压 40V
+                    9.5f,    // 短路电流 9.5A
+                    320.0f,   // 最大功率点电压 32V
+                    9.375f); // 最大功率点电流 9.375A
+
+    SimPV_SetBoostParams(&pv_sim,
+                        0.98f,   // 基础效率 98%
+                        10.0f,    // 最小输入电压 10V
+                        335.0f,   // 最大输入电压 400V (略小于开路电压)
+                        0.99f,   // 最大占空比 98%
+                        0.01f);  // 最小占空比 2%
+
+    SimPV_SetEnvironment(&pv_sim, 1000.0f, 25.0f);  // 1000W/m², 30°C
+    SimPV_SetBusVoltage(&pv_sim, 400.0f);  // 400V母线
+    SimPV_Enable(&pv_sim, 1);
+    MPPT_Init(&g_mppt_ctrl);
     while(timer_running) {
         int nfds = epoll_wait(epoll_fd, &event, 1, -1);
 
@@ -158,15 +207,44 @@ void* high_precision_timer_thread(void* arg) {
             }
             last_time = current_time;
 #endif
-
             // 检查是否有遗漏的定时器事件
             // if (expirations > 1) {
-            //     printf("Warning: Missed %llu timer events\n", expirations - 1);
-            // }
+                //     printf("Warning: Missed %llu timer events\n", expirations - 1);
+                // }
             ((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component))->sogi.wn
-            =(((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->f_filter;
+                = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->f_filter;
             // 执行定时任务
+            ALGOFW_SIGN_IMPORT(sigsin_unit);
+            float err = 1.414f * 230.0f - (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32;
+            float kp = 0.01f;
+            float ki = 2.0f;
+            float kd = 0.0f;
+            static float integral = 0.0f;
+            static float prev_error = 0.0f;
+            integral += err * Ts; // 积分项
+            float derivative = (err - prev_error); // 微分项
+            prev_error = err;
+            buck.D.f32 = 0.8125f + kp * err + ki * integral + kd * derivative; //
+            // buck.D.f32 += err * 0.00001f; // 简单的PI控制器
+            if(buck.D.f32 < 0.0f) buck.D.f32 = 0.0f;
+            if(buck.D.f32 > 1.0f) buck.D.f32 = 1.0f;
+            buck.DutyCycle.f32 = buck.D.f32 * ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(sigsin_unit)->component))->output[0].f32;
+            Sim_Inv_Step(&buck, buck.DutyCycle.f32);
             AlgoFw_Platform_Run(&_pfm);
+
+            static float duty=1.0f;
+
+            duty -= 0.1f*0.00005;
+            if(duty <= 0.0f) duty = 0.0f;
+            // 生成两个随机数
+            float random1 = ((float)rand() / RAND_MAX) * 2.0f - 1.0f;    // 范围 [-1, 1]
+            float random2 = ((float)rand() / RAND_MAX) * 0.2f - 0.1f;    // 范围 [-0.1, 0.1]
+            SimPV_SetDutyCycle(&pv_sim, g_mppt_ctrl.duty_cycle);
+            SimPV_Calculate(&pv_sim);
+            MPPT_UpdateInputs(&g_mppt_ctrl,pv_sim.actual_voltage+random1*0, pv_sim.actual_current+random2*0, pv_sim.temperature, pv_sim.irradiance);
+
+            MPPT_Process(&g_mppt_ctrl);
+            // buck.DutyCycle.f32 = buck.D.f32;
 
         }
     }

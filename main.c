@@ -17,6 +17,7 @@
 #include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
 #include "Demo_Config.h"
 #include "platform/timer_solutions.h"
+#include "demo_cmd.h"
 
 // ALGOFW_PLATFORM_IMPORT(main_while);
 ALGOFW_PLATFORM_IMPORT(timer10k);
@@ -25,9 +26,22 @@ ALGOFW_SIGN_IMPORT(grid_vol);
 ALGOFW_SIGN_IMPORT(grid_cur);
 ALGOFW_SIGN_IMPORT(grid_cur_pll);
 ALGOFW_SIGN_IMPORT(grid_cur_rms);
+ALGOFW_SIGN_IMPORT(sigsin_unit);
 
 int main(int argc, char* argv[]) {
     // Check if the correct number of arguments is provided
+    // Create a temporary data file in /mnt/ramdisk/ with random filename
+    char temp_filename[256];
+    srand(time(NULL));
+    snprintf(temp_filename, sizeof(temp_filename), "/mnt/ramdisk/temp_cmd_%d_%ld.dat",
+        rand() % 10000, time(NULL));
+    FILE* temp_file = fopen(temp_filename, "w+b");
+    if(temp_file == NULL) {
+        fprintf(stderr, "Failed to create temporary file: %s\n", temp_filename);
+        return -1;
+    }
+    printf("Created temporary data file: %s\n", temp_filename);
+    fclose(temp_file);
     algo_int8_t AlgoFw_Core_Init(void);
     AlgoFw_Core_Init();
 
@@ -41,11 +55,14 @@ int main(int argc, char* argv[]) {
 
     // 启动UDP发送线程
     pthread_t udp_thread;
+    pthread_t udp_recv_thread;
     void* udp_send_thread(void* arg);
+    void* udp_receive_thread(void* arg);
 
     algo_float32_t debug_cache[UDP_DATA_COUNT * 4] = { 0 };
 
     pthread_create(&udp_thread, NULL, udp_send_thread, debug_cache);
+    pthread_create(&udp_recv_thread, NULL, udp_receive_thread, NULL);
     // pthread_create(&udp_thread, NULL, platform_main_while_thread, NULL);
 
     // 可以选择 pthread_join(udp_thread, NULL); 等待线程结束，或让主线程继续做其他事
@@ -71,16 +88,19 @@ int main(int argc, char* argv[]) {
     // sigemptyset(&set);
     // sigaddset(&set, SIGRTMIN + 2);
     // pthread_sigmask(SIG_BLOCK, &set, NULL);
-    
+
     // 从配置文件加载信号参数
     float a = 230.0f;  // 默认值
     float f = 50.0f;   // 默认值
     get_config_value("config.json", "signal", "sigVol", &a);
     get_config_value("config.json", "signal", "sigFreq", &f);
-    if (load_config("config.json", &a, &f) != 0) {
+    if(load_config("config.json", &a, &f) != 0) {
         printf("Warning: Using default values - a=%.2f, f=%.2f\n", a, f);
     }
-    
+
+    extern const struct cmdcall_desc __start_cmdcall_func;
+    extern const struct cmdcall_desc __stop_cmdcall_func;
+
     while(1) {
         // 主线程做一些轻量级的监控工作
 
@@ -118,14 +138,42 @@ int main(int argc, char* argv[]) {
                 }
             }
             last_change_time = current_time;
-            ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32 = f * 2.0f * 3.14159265f;
+            // ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32 = f * 2.0f * 3.14159265f;
             // ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->amplitude.f32 = a * 1.414f;
-            
+
             // 保存更新后的配置到文件
             // save_config("config.json", a, f);
         }
+        // 检查temp_filename文件是否不为空，如果不为空则读取尾行并打印
+        FILE* check_file = fopen(temp_filename, "r+w");
+        if(check_file != NULL) {
+            fseek(check_file, 0, SEEK_END);
+            long file_size = ftell(check_file);
+            if(file_size > 0) {
+                // 文件不为空，读取最后一行
+                char buffer[1024];
+                char last_line[1024] = { 0 };
 
-        sleep(1);  // 主线程休眠1秒
+                fseek(check_file, 0, SEEK_SET);
+                while(fgets(buffer, sizeof(buffer), check_file)) {
+                    strcpy(last_line, buffer);
+                }
+
+                if(strlen(last_line) > 0) {
+                    // 移除末尾的换行符
+                    last_line[strcspn(last_line, "\n")] = 0;
+                    demo_command_parsing(last_line);
+                }
+                // 清空文件内容
+                fclose(check_file);
+                check_file = fopen(temp_filename, "w");
+                // if(check_file != NULL) {
+                //     fclose(check_file);
+                // }
+            }
+            fclose(check_file);
+        }
+        usleep(100000);  // 主线程休眠100毫秒
     }
 
     return 0;
@@ -141,3 +189,61 @@ void AlgoFw_Clock_GetTime(AlgoFw_TimeSpec_t* timeSpec)
     timeSpec->sec = ts.tv_sec % 0xFFFFFFFF; // 32-bit seconds
     timeSpec->nsec = ts.tv_nsec;
 }
+
+int sig_setvol(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: sig_setvol <volume>\n");
+        return -1;
+    }
+
+    float volume = atof(argv[1]);
+    ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->amplitude.f32 = volume * 1.414f;
+
+    return 0;
+}
+CMD_EXPORT("sig_setvol", sig_setvol, set sin sig vol);
+int sig_setfreq(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: sig_setfreq <frequency>\n");
+        return -1;
+    }
+
+    float frequency = atof(argv[1]);
+    ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32 = frequency * 2.0f * 3.14159265f;
+
+    return 0;
+}
+CMD_EXPORT("sig_setfreq", sig_setfreq, set sin sig freq);
+
+#include "../Algorithm_Framework/AlgoFw/package/sim_inv/sim_inv.h"
+extern Sim_Inv_t buck;
+int buck_setR(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: buck_setR <R>\n");
+        return -1;
+    }
+
+    float r = atof(argv[1]);
+    buck.Rload.f32 = r;
+
+    return 0;
+}
+CMD_EXPORT("buck_setR", buck_setR, set buck r);
+
+int buck_setD(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: buck_setR <R>\n");
+        return -1;
+    }
+
+    float d = atof(argv[1]);
+    buck.D.f32 = d;
+
+    return 0;
+}
+CMD_EXPORT("buck_setD", buck_setD, set buck d);
+
