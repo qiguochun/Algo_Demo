@@ -17,7 +17,7 @@ static volatile int busywait_running = 0;
 
 // // #define DEBUG_TIMER_JITTER
 
-// ALGOFW_PLATFORM_REGISTER(&_pfm, timer10k)
+// ALGOFW_PLATFORM_REGISTER(&_pfm, timer20k)
 
 // 中断优化函数
 static int optimize_interrupts_for_realtime() {

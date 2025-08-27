@@ -20,13 +20,27 @@
 #include "demo_cmd.h"
 
 // ALGOFW_PLATFORM_IMPORT(main_while);
-ALGOFW_PLATFORM_IMPORT(timer10k);
+ALGOFW_PLATFORM_IMPORT(timer20k);
 
 ALGOFW_SIGN_IMPORT(grid_vol);
 ALGOFW_SIGN_IMPORT(grid_cur);
 ALGOFW_SIGN_IMPORT(grid_cur_pll);
 ALGOFW_SIGN_IMPORT(grid_cur_rms);
 ALGOFW_SIGN_IMPORT(sigsin_unit);
+
+#include "../Algorithm_Framework/AlgoFw/package/sim_energy/sim_energy.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_energy/energy_ctrl.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_energy/simple_eng_mng.h"
+
+float pwr_inv = 0;
+float pwr_load = 0;
+float pwr_pv = 0;
+float pwr_chg = 0;
+float pwr_nload = 0;
+float pwr_opcs = 0;
+
+EnergyCtrlInput_t* energy_ctrl_input = NULL;
+EnergyCtrlOutput_t* energy_ctrl_output = NULL;
 
 int main(int argc, char* argv[]) {
     // Check if the correct number of arguments is provided
@@ -47,7 +61,7 @@ int main(int argc, char* argv[]) {
 
     AlgoFw_Platform_t* platform;
 
-    platform = ALGOFW_PLATFORM_GET_FROM_NAME(timer10k);
+    platform = ALGOFW_PLATFORM_GET_FROM_NAME(timer20k);
     printf("platform Name: %s\n", platform->desc->name);
     for(const AlgoFw_SignDesc_t* i = platform->desc->sign_begin; i <= platform->desc->sign_end; i++) {
         printf("    Sign Name: %s\n", i->name);
@@ -56,13 +70,16 @@ int main(int argc, char* argv[]) {
     // 启动UDP发送线程
     pthread_t udp_thread;
     pthread_t udp_recv_thread;
+    pthread_t real_time_thread_obj;
     void* udp_send_thread(void* arg);
     void* udp_receive_thread(void* arg);
+    void* real_time_thread(void* arg);
 
     algo_float32_t debug_cache[UDP_DATA_COUNT * 4] = { 0 };
 
     pthread_create(&udp_thread, NULL, udp_send_thread, debug_cache);
     pthread_create(&udp_recv_thread, NULL, udp_receive_thread, NULL);
+    // pthread_create(&real_time_thread_obj, NULL, real_time_thread, NULL);
     // pthread_create(&udp_thread, NULL, platform_main_while_thread, NULL);
 
     // 可以选择 pthread_join(udp_thread, NULL); 等待线程结束，或让主线程继续做其他事
@@ -75,12 +92,12 @@ int main(int argc, char* argv[]) {
     // 方案2：TimerFD + epoll（推荐，抖动较小）
     int setup_timerfd_10k_timer();
     void stop_timerfd_10k_timer();
-    setup_timerfd_10k_timer();
+    // setup_timerfd_10k_timer();
 
     // 方案3：忙等待定时器（最低抖动，但CPU占用高）
-    // int setup_busywait_10k_timer();
+    int setup_real_time_thread();
     // void stop_busywait_10k_timer();
-    // setup_busywait_10k_timer();
+    // setup_real_time_thread();
 
     printf("High precision timer started. Press Ctrl+C to stop.\n");
 
@@ -101,6 +118,9 @@ int main(int argc, char* argv[]) {
     extern const struct cmdcall_desc __start_cmdcall_func;
     extern const struct cmdcall_desc __stop_cmdcall_func;
 
+    energy_ctrl_input = GetEnergyInput();
+    energy_ctrl_output = GetEnergyOutput();
+
     while(1) {
         // 主线程做一些轻量级的监控工作
 
@@ -113,37 +133,41 @@ int main(int argc, char* argv[]) {
         static int direction = 1; // 1 for increasing, -1 for decreasing
         static int directionf = 1; // 1 for increasing, -1 for decreasing
 
-        if(current_time - last_change_time >= 1) {
-            if(direction == 1) {
-                a += 5.0f;
-                if(a >= 270.0f) {
-                    direction = -1;
-                }
-            } else {
-                a -= 5.0f;
-                if(a <= 150.0f) {
-                    direction = 1;
-                }
-            }
+        // 每5秒改变一次频率
 
-            if(directionf == 1) {
-                f += 1.0f;
-                if(f >= 58.0f) {
-                    directionf = -1;
-                }
-            } else {
-                f -= 1.0f;
-                if(f <= 42.0f) {
-                    directionf = 1;
-                }
+        if(directionf == 1) {
+            // 增加频率
+            f += 0.4f;
+            if(f >= 59.0f) {
+                directionf = -1;  // 开始减少
             }
-            last_change_time = current_time;
-            // ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32 = f * 2.0f * 3.14159265f;
-            // ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->amplitude.f32 = a * 1.414f;
-
-            // 保存更新后的配置到文件
-            // save_config("config.json", a, f);
+        } else {
+            // 减少频率
+            f -= 0.4f;
+            if(f <= 41.0f) {
+                directionf = 1;   // 开始增加
+            }
         }
+
+        if(direction == 1) {
+            // 增加频率
+            a += 1.0f;
+            if(a >= 300.0f) {
+                direction = -1;  // 开始减少
+            }
+        } else {
+            // 减少频率
+            a -= 1.0f;
+            if(a <= 50.0f) {
+                direction = 1;   // 开始增加
+            }
+        }
+
+        // 更新信号频率
+        // ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32 = f * 2.0f * 3.14159265f;
+
+        // ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->amplitude.f32 =a*1.414;
+
         // 检查temp_filename文件是否不为空，如果不为空则读取尾行并打印
         FILE* check_file = fopen(temp_filename, "r+w");
         if(check_file != NULL) {
@@ -173,6 +197,51 @@ int main(int argc, char* argv[]) {
             }
             fclose(check_file);
         }
+
+        energy_ctrl_input->inv_stat = EN_GRID_CONNECT_MODE;
+        energy_ctrl_input->work_mode = EN_BAT_PRIORITY_MODE;
+        energy_ctrl_input->ev_mode = 0;
+        energy_ctrl_input->antireverseflow_enable = 0;
+        energy_ctrl_input->power_max_household_get = 10000;
+        energy_ctrl_input->power_max_ongrid_get = 5000;
+        energy_ctrl_input->power_max_gen_get = 5000;
+        energy_ctrl_input->power_max_bat_chg_get = 4000;
+        energy_ctrl_input->power_max_bat_dsg_get = 8000;
+        energy_ctrl_input->peak_shift_stat = 0;
+        energy_ctrl_input->power_pv2bus_get = sim_energy_get_pwr_pv();
+        energy_ctrl_input->power_ev2bus_get = sim_energy_get_pwr_chg();
+        energy_ctrl_input->power_bat2bus_get = sim_energy_get_pwr_bat();
+        energy_ctrl_input->power_act_ct2grid_get = sim_energy_get_pwr_ct();
+        energy_ctrl_input->power_act_norload_get = sim_energy_get_pwr_ct();
+        energy_ctrl_input->power_act_grid2pcs_get = sim_energy_get_pwr_grid();
+        energy_ctrl_input->power_act_gen2pcs_get = 0;
+        energy_ctrl_input->power_act_eps_get = fabsf(sim_energy_get_pwr_load());
+        energy_ctrl_input->power_react_ct2grid_get = 0;
+        energy_ctrl_input->power_react_norload_get = 0;
+        energy_ctrl_input->power_react_grid2pcs_get = 0;
+        energy_ctrl_input->power_react_gen2pcs_get = 0;
+        energy_ctrl_input->power_react_eps_get = 0;
+        energy_ctrl_input->power_appar_ct2grid_get = sim_energy_get_pwr_ct();
+        energy_ctrl_input->power_appar_norload_get = sim_energy_get_pwr_ct();
+        energy_ctrl_input->power_appar_grid2pcs_get = sim_energy_get_pwr_grid();
+        energy_ctrl_input->power_appar_gen2pcs_get = 0;
+        energy_ctrl_input->power_appar_eps_get = fabsf(sim_energy_get_pwr_load());
+        EnergyCtrlProcess();
+
+
+        // energy_update();
+        energy_inv_update(pwr_inv);
+        // float pv_set = simple_eng_get_pv_set();
+        float inv_set = simple_eng_get_inv_set();
+
+        sim_energy_set_pwr_pv_max(pwr_pv);
+        sim_energy_set_pwr_pv(pwr_pv);
+        sim_energy_set_pwr_inv(inv_set);
+        sim_energy_set_pwr_load(pwr_load);
+        sim_energy_set_pwr_chg(pwr_chg);
+        sim_energy_set_pwr_nload(pwr_nload);
+        sim_energy_set_pwr_opcs(pwr_opcs);
+        sim_energy_update();
         usleep(100000);  // 主线程休眠100毫秒
     }
 
@@ -218,7 +287,8 @@ int sig_setfreq(int argc, char** argv)
 CMD_EXPORT("sig_setfreq", sig_setfreq, set sin sig freq);
 
 #include "../Algorithm_Framework/AlgoFw/package/sim_inv/sim_inv.h"
-extern Sim_Inv_t buck;
+extern sim_inv_t inverter;
+extern float test_D;
 int buck_setR(int argc, char** argv)
 {
     if(argc < 2) {
@@ -227,8 +297,8 @@ int buck_setR(int argc, char** argv)
     }
 
     float r = atof(argv[1]);
-    buck.Rload.f32 = r;
-
+    // buck.Rload.f32 = r;
+    inverter.params.load_resistance = r;
     return 0;
 }
 CMD_EXPORT("buck_setR", buck_setR, set buck r);
@@ -241,9 +311,86 @@ int buck_setD(int argc, char** argv)
     }
 
     float d = atof(argv[1]);
-    buck.D.f32 = d;
+    test_D = d;
 
     return 0;
 }
 CMD_EXPORT("buck_setD", buck_setD, set buck d);
 
+int pwr_setInv(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: buck_setR <R>\n");
+        return -1;
+    }
+
+    pwr_inv = atof(argv[1]);
+
+    return 0;
+}
+CMD_EXPORT("pwr_setInv", pwr_setInv, set pwr inv);
+
+int pwr_setPv(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: pwr_setPv <Pv>\n");
+        return -1;
+    }
+
+    pwr_pv = atof(argv[1]);
+
+    return 0;
+}
+CMD_EXPORT("pwr_setPv", pwr_setPv, set pwr pv);
+
+int pwr_setLoad(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: pwr_setLoad <Load>\n");
+        return -1;
+    }
+
+    pwr_load = atof(argv[1]);
+
+    return 0;
+}
+CMD_EXPORT("pwr_setLoad", pwr_setLoad, set pwr load);
+
+int pwr_setChg(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: pwr_setChg <Chg>\n");
+        return -1;
+    }
+
+    pwr_chg = atof(argv[1]);
+
+    return 0;
+}
+CMD_EXPORT("pwr_setChg", pwr_setChg, set pwr chg);
+
+int pwr_setNload(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: pwr_setNload <Nload>\n");
+        return -1;
+    }
+
+    pwr_nload = atof(argv[1]);
+
+    return 0;
+}
+CMD_EXPORT("pwr_setNload", pwr_setNload, set pwr nload);
+
+int pwr_setOpcs(int argc, char** argv)
+{
+    if(argc < 2) {
+        printf("Usage: pwr_setOpcs <Opcs>\n");
+        return -1;
+    }
+
+    pwr_opcs = atof(argv[1]);
+
+    return 0;
+}
+CMD_EXPORT("pwr_setOpcs", pwr_setOpcs, set pwr opcs);

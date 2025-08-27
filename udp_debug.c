@@ -16,22 +16,25 @@
 #include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
 #include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
 #include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_BiquadLpf2.h"
+#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Butterworth2Lpf.h"
 #include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
 #include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
 #include "../Algorithm_Framework/AlgoFw/package/sim_inv/sim_inv.h"
 #include "../Algorithm_Framework/AlgoFw/package/sim_pv/sim_pv.h"
 #include "mppt.h"
-
-ALGOFW_PLATFORM_IMPORT(timer10k);
+#include "../Algorithm_Framework/AlgoFw/package/sim_energy/sim_energy.h"
+ALGOFW_PLATFORM_IMPORT(timer20k);
 
 ALGOFW_SIGN_IMPORT(grid_vol);
 ALGOFW_SIGN_IMPORT(grid_cur);
+ALGOFW_SIGN_IMPORT(sigsin_2);
 ALGOFW_SIGN_IMPORT(grid_cur_pll);
 ALGOFW_SIGN_IMPORT(grid_cur_rms);
 ALGOFW_SIGN_IMPORT(sigsin_unit);
 
 extern SimPV_Params_t pv_sim;
 extern MPPT_Controller_t g_mppt_ctrl;
+extern ALgoFw_Comp_Butterworth2LPF_t lpf_filter;
 
 static algo_float32_t simulate_pv_current(algo_float32_t voltage, 
                                          algo_float32_t irradiance, 
@@ -57,6 +60,12 @@ static algo_float32_t simulate_pv_current(algo_float32_t voltage,
     return current;
 }
 
+extern float pwr_inv;
+extern float pwr_load;
+extern float pwr_pv;
+extern float pwr_chg;
+extern ALgoFw_Comp_Notch_t notch;
+extern sim_inv_t inverter;
 void* udp_send_thread(void* arg) {
     // 屏蔽实时信号，避免usleep被中断
     sigset_t set;
@@ -84,7 +93,7 @@ void* udp_send_thread(void* arg) {
     buf[4 * (UDP_DATA_COUNT)+3] = 0x7F;
 
     float* debug_cache = buf;
-    extern Sim_Inv_t buck;
+
     while(1) {
         static float v=0;
         v+=0.1*0.01;
@@ -95,21 +104,21 @@ void* udp_send_thread(void* arg) {
         // 构造数据包：前4字节为0x00，后跟sinValue，pll.vol_rms，最后加4字节0x00,0x00,0x80,0x7F
         // memcpy(buf, arg, 4*UDP_DATA_COUNT);
         debug_cache[0] = ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->output.signs[0].f32;
-        debug_cache[1] = buck.Vout.f32;
-        debug_cache[2] = buck.Iout.f32;
-        debug_cache[3] = buck.IBus.f32;
-        debug_cache[4] = buck.VBus.f32;
-        debug_cache[5] = buck.il_prev.f32;
-        debug_cache[6] = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32 / 1.414f;
-        debug_cache[7] = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->d_filter.f32 / 1.414f;
-        debug_cache[8] = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->f_filter.f32 / 6.283f;
-        debug_cache[9] = buck.D.f32;
-        debug_cache[10] = buck.DutyCycle.f32;
-        debug_cache[11] = pv_sim.actual_current;
-        debug_cache[12] = pv_sim.actual_voltage; // 实际工作电压
-        debug_cache[13] = pv_sim.actual_power; // 保留字段
-        debug_cache[14] = g_mppt_ctrl.ref_voltage; // 保留字段
-        debug_cache[15] = g_mppt_ctrl.duty_cycle; // 保留字段
+        debug_cache[1] = sim_energy_get_pwr_inv();
+        debug_cache[2] = sim_energy_get_pwr_load();
+        debug_cache[3] = sim_energy_get_pwr_pv();
+        debug_cache[4] = sim_energy_get_pwr_bat();
+        debug_cache[5] = sim_energy_get_pwr_grid();
+        debug_cache[6] = sim_energy_get_pwr_chg();
+        debug_cache[7] = sim_energy_get_pwr_nload();
+        debug_cache[8] = sim_energy_get_pwr_opcs();
+        debug_cache[9] = sim_energy_get_pwr_ct();
+        debug_cache[10] = inverter.output.bus_voltage;
+        debug_cache[11] = inverter.output.bus_current;
+        debug_cache[12] = ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32/3.1415926/2.0;
+        debug_cache[13] = (((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->sig_freq.f32; // 保留字段
+        debug_cache[14] = (((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->vol_rms.f32; // 保留字段
+        debug_cache[15] = inverter.state.bus_vc_diff; // 保留字段
 
         sendto(sockfd, buf, sizeof(buf), 0, (struct sockaddr*)&servaddr, sizeof(servaddr));
 

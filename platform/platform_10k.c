@@ -30,7 +30,7 @@ void* timer_thread(void* arg);
 // 4. 使用CLOCK_MONOTONIC_RAW避免时钟调整
 // 5. 绝对时间模式减少累积误差
 // 6. 优化信号掩码减少中断延迟
-// ALGOFW_PLATFORM_REGISTER(&_pfm, timer10k)
+// ALGOFW_PLATFORM_REGISTER(&_pfm, timer20k)
 void monitor_timer_performance() ;
 
 void timer_handler(int sig, siginfo_t* si, void* uc) {

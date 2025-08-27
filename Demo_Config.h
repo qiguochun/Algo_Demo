@@ -1,7 +1,7 @@
 #ifndef DEMO_CONFIG_H
 #define DEMO_CONFIG_H
 
-#define UDP_DATA_COUNT 16
+#define UDP_DATA_COUNT 32
 #define UDP_SEND_PORT 1337
 #define UDP_RECV_PORT 1338
 
