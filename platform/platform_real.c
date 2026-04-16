@@ -18,238 +18,237 @@
 #include <limits.h>
 #include <string.h>
 #include <dirent.h>
-#include "../../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
 #include "../Demo_Config.h"
-#include "../../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
-#include "../../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
-#include "../../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
-#include "../../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
-#include "../../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
-#include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_BiquadLpf2.h"
-#include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Butterworth2Lpf.h"
-#include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
-#include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
-#include "../../Algorithm_Framework/AlgoFw/package/sim_inv/sim_inv.h"
-#include "../../Algorithm_Framework/AlgoFw/package/sim_pv/sim_pv.h"
-#include "../mppt.h"
-#include "../../Algorithm_Framework/AlgoFw/package/sim_energy/sim_energy.h"
+#include "AlgoFw/package/sim_spice/sim_inv3ph.h"
+#include "AlgoFw/component/Comp_3phDecouple.h"
+#include "AlgoFw/component/Comp_Fll_3ph.h"
+#include "AlgoFw/package/cntl/inverter_3ph/inverter_3ph_def.h"
+#include "AlgoFw/package/cntl/inverter_3ph/inverter_3ph_interface.h"
+#include "AlgoFw/package/miscellaneous/gaussian_noise.h"
+#include "power_calc_1ph.h"
 
+Sim_Inv3Ph_t inv3ph_sim;
+Inv3Ph_Decouple_t gDecouple_vc = { 0 };
+Inv3Ph_Decouple_t gDecouple_iL1 = { 0 };
+Inv3Ph_Decouple_t gDecouple_iL2 = { 0 };
+Inv3Ph_Interface_t gInv3Ph_Interface = { 0 };
 
-ALGOFW_PLATFORM_IMPORT(timer20k);
+ALgoFw_Comp_GaussianNoise_t noise_bus_vol;
+ALgoFw_Comp_GaussianNoise_t noise_a_vc;
+ALgoFw_Comp_GaussianNoise_t noise_b_vc;
+ALgoFw_Comp_GaussianNoise_t noise_c_vc;
+ALgoFw_Comp_GaussianNoise_t noise_a_currL1;
+ALgoFw_Comp_GaussianNoise_t noise_b_currL1;
+ALgoFw_Comp_GaussianNoise_t noise_c_currL1;
+ALgoFw_Comp_GaussianNoise_t noise_a_currL2;
+ALgoFw_Comp_GaussianNoise_t noise_b_currL2;
+ALgoFw_Comp_GaussianNoise_t noise_c_currL2;
 
-ALGOFW_SIGN_IMPORT(grid_vol);
-ALGOFW_SIGN_IMPORT(grid_cur);
-ALGOFW_SIGN_IMPORT(sigsin_2);
-ALGOFW_SIGN_IMPORT(grid_cur_pll);
-ALGOFW_SIGN_IMPORT(grid_cur_rms);
-ALGOFW_SIGN_IMPORT(sigsin_unit);
+Power1Ph_t pwr_a;
+Power1Ph_t pwr_b;
+Power1Ph_t pwr_c;
 
-static AlgoFw_Platform_t _pfm;
-ALGOFW_PLATFORM_REGISTER(&_pfm, timer20k)
-
-sim_inv_t inverter;
-
-#define REALTIME_FREQ 1e6
-
+static volatile unsigned int run_count = 0;
 static pthread_t busywait_thread_id;
-static volatile int busywait_running = 0;
-
-float test_D = 0.5;
-float inv_vol;
+static pthread_t busywait_thread_id20k;
+static int busywait_running = 0;
+#define REALTIME_FREQ 1e6
+#define REALTIME_TIME (1.0f/REALTIME_FREQ)
+#define CNTL_FREQ 20000
+#define CNTL_TIME (1.0f/CNTL_FREQ)
 
 void thread_func()
 {
-    int run_count = 0;
 
-    sim_inv_init(&inverter,
-        1e-6,      // 采样周期 50μs
-        640e-6,    // 电感 640μH
-        34e-6,     // 电容 34μF
-        2200e-6,   // 总线电容 2200μF
-        4.0,       // 总线电阻 1Ω
-        400.0,     // 总线电压 400V
-        0.5,       // 占空比 0.5
-        0.0);      // 负载电阻参数被忽略，自动设为断路
+    Sim_Inv3Ph_Params_t inv3ph_params;
+    inv3ph_params.sample_time = REALTIME_TIME;        /* 采样周期 (s) */
+    inv3ph_params.inductor1 = 900e-6;           /* 相电感值 (H) */
+    inv3ph_params.inductor1_resistance = 0.08; /* 相电感电阻 (Ω) */
+    inv3ph_params.inductor2 = 30e-6;           /* 相电感值 (H) */
+    inv3ph_params.inductor2_resistance = 0.01; /* 相电感电阻 (Ω) */
+    inv3ph_params.capacitor = 8e-6;          /* 相电容值 (F) */
+    inv3ph_params.capacitor_esr = 0.02;      /* 相电容串联电阻 (Ω) */
+    inv3ph_params.bus_voltage = 800.0;        /* 总母线初始电压 (V) */
+    inv3ph_params.bus_capacitor = 4.76e-3;      /* 总母线电容 (F) */
+    inv3ph_params.bus_resistance = 0.08;     /* 总母线电阻 (Ω) */
+    inv3ph_params.load_resistance = 30.0;    /* 每相负载电阻 (Ω) */
+    inv3ph_params.is_grid_connected = 1;      /* 是否并网模式 (0: 离网, 1: 并网) */
+    inv3ph_params.duty_a = 0.0;             /* A相占空比 (-1.0-1.0) */
+    inv3ph_params.duty_b = 0.0;             /* B相占空比 (-1.0-1.0) */
+    inv3ph_params.duty_c = 0.0;             /* C相占空比 (-1.0-1.0) */
+    inv3ph_params.dt = REALTIME_TIME;               /* 仿真时间步长 (s) */
+    inv3ph_params.pwm_frequency = 27500.0;     /* PWM频率 (Hz) */
+    inv3ph_params.grid_frequency = 50.0;      /* 电网频率 (Hz) */
+    inv3ph_params.grid_voltage_amplitude = 325.0; /* 电网电压幅值 (V) */
+
+    Sim_Inv3Ph_Init(&inv3ph_sim, &inv3ph_params);
+
+    AlgoFw_Var_Un_t mean_val = F32_TO_UN(0.0f);
+    AlgoFw_Var_Un_t stddev_val = F32_TO_UN(1.0f);
+    AlgoFw_GaussianNoise_Init(&noise_bus_vol, mean_val, stddev_val, 666);
+    AlgoFw_GaussianNoise_Init(&noise_a_vc, mean_val, stddev_val, 1);
+    AlgoFw_GaussianNoise_Init(&noise_b_vc, mean_val, stddev_val, 2);
+    AlgoFw_GaussianNoise_Init(&noise_c_vc, mean_val, stddev_val, 3);
+    stddev_val = F32_TO_UN(0.2f);
+    AlgoFw_GaussianNoise_Init(&noise_a_currL1, mean_val, stddev_val, 4);
+    AlgoFw_GaussianNoise_Init(&noise_b_currL1, mean_val, stddev_val, 5);
+    AlgoFw_GaussianNoise_Init(&noise_c_currL1, mean_val, stddev_val, 6);
+    AlgoFw_GaussianNoise_Init(&noise_a_currL2, mean_val, stddev_val, 7);
+    AlgoFw_GaussianNoise_Init(&noise_b_currL2, mean_val, stddev_val, 8);
+    AlgoFw_GaussianNoise_Init(&noise_c_currL2, mean_val, stddev_val, 9);
+
     while(1) {
 
         if(++run_count > REALTIME_FREQ) {
             run_count = 0;
         }
 
-        // inverter.params.duty_cycle = test_D * ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(sigsin_unit)->component))->output[0].f32;
-        // sim_inv_step(&inverter);
-        algo_float32_t rand_f = rand() % 10 - 5; // 生成-5到+5的随机数
-        rand_f /= 5.0f; // 将随机数缩放到-0.5到0.5之间
-
-        inv_vol = inverter.output.voltage+rand_f;
-        if(run_count % (50) == 0) {
-            AlgoFw_Platform_Run(&_pfm);
-        }
-        // usleep(0);
-        sched_yield();
+        Sim_Inv3Ph_Step(&inv3ph_sim);
 
     }
 
-}
-
-static int optimize_interrupts_for_realtime() {
-    FILE* fp;
-    char line[256];
-    char irq_path[128];
-    int irq_num;
-    int optimized_count = 0;
-
-    printf("开始优化中断分布...\n");
-
-    // 读取/proc/interrupts找到需要优化的中断
-    fp = fopen("/proc/interrupts", "r");
-    if(!fp) {
-        perror("无法打开 /proc/interrupts");
-        return -1;
-    }
-
-    // 跳过头行
-    fgets(line, sizeof(line), fp);
-
-    while(fgets(line, sizeof(line), fp)) {
-        // 解析中断号和名称
-        if(sscanf(line, "%d:", &irq_num) == 1) {
-            char* irq_name = strchr(line, ':');
-            if(irq_name) {
-                irq_name += 2; // 跳过 ": "
-
-                // 检查是否是需要重定向的中断
-                if(strstr(irq_name, "eth") || strstr(irq_name, "ens") ||
-                    strstr(irq_name, "usb") || strstr(irq_name, "xhci") ||
-                    strstr(irq_name, "ahci") || strstr(irq_name, "timer") ||
-                    strstr(irq_name, "nvme") || strstr(irq_name, "sata") ||
-                    strstr(irq_name, "mmc") || strstr(irq_name, "ehci") ||
-                    strstr(irq_name, "ohci")) {
-
-                    // 将中断绑定到CPU0
-                    snprintf(irq_path, sizeof(irq_path), "/proc/irq/%d/smp_affinity", irq_num);
-                    FILE* affinity_fp = fopen(irq_path, "w");
-                    if(affinity_fp) {
-                        fprintf(affinity_fp, "1"); // CPU0的掩码
-                        fclose(affinity_fp);
-                        printf("中断 %d (%s) 已绑定到CPU0\n", irq_num,
-                            strtok(irq_name, "\n"));
-                        optimized_count++;
-                    }
-                }
-            }
-        }
-    }
-
-    fclose(fp);
-    printf("共优化了 %d 个中断\n", optimized_count);
-    return optimized_count;
-}
-
-// 禁用指定CPU上的RCU回调和内核线程
-int optimize_cpu_isolation(int cpu_id) {
-    char path[256];
-    FILE* fp;
-
-    printf("优化CPU%d的内核线程分布...\n", cpu_id);
-
-    // 尝试将RCU回调移出专用CPU
-    snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d/rcu_nocbs", cpu_id);
-    fp = fopen(path, "w");
-    if(fp) {
-        fprintf(fp, "1");
-        fclose(fp);
-        printf("CPU%d RCU回调已禁用\n", cpu_id);
-    } else {
-        printf("警告: 无法禁用CPU%d的RCU回调 (可能需要内核参数支持)\n", cpu_id);
-    }
-
-    return 0;
 }
 
 void* busywait_timer_thread(void* arg) {
-    struct timespec start_time, current_time, target_time;
-    const long long period_ns = 100000; // 100微秒 = 100,000纳秒
-    long long accumulated_ns = 0;
-    int cycle_count = 0;
-
-    // 设置线程为实时调度，最高优先级
-    struct sched_param param;
-    param.sched_priority = sched_get_priority_max(SCHED_FIFO);
-    if(pthread_setschedparam(pthread_self(), SCHED_FIFO, &param) != 0) {
-        perror("pthread_setschedparam failed");
-    }
-
-    // 设置CPU亲和性到专用核心
-    cpu_set_t cpuset;
-    CPU_ZERO(&cpuset);
-    CPU_SET(10, &cpuset);  // 使用CPU10作为专用定时器核心
-    pthread_setaffinity_np(pthread_self(), sizeof(cpuset), &cpuset);
-
-    // 进一步优化线程设置
-    // 设置线程名称便于调试
-    pthread_setname_np(pthread_self(), "RT_Timer_Real");
-
-    // 预热CPU缓存，执行一些计算来填充缓存
-    volatile long long warmup_sum = 0;
-    for(int i = 0; i < 10000; i++) {
-        warmup_sum += i * i;
-    }
-
-    // 预分配和锁定栈内存
-    char stack_warmup[8192];
-    memset(stack_warmup, 0, sizeof(stack_warmup));
-    if(mlock(stack_warmup, sizeof(stack_warmup)) == 0) {
-        printf("线程栈内存已锁定\n");
-    }
-
-    // 获取起始时间
-    clock_gettime(CLOCK_MONOTONIC, &start_time);
-    target_time = start_time;
-
-    printf("BusyWait timer started on CPU10 with SCHED_FIFO (最高优先级)\n");
-    printf("预热完成，开始高精度定时循环...\n");
 
     thread_func();
 
     return NULL;
 }
 
+extern float Calc_theta;
+
+void cla_func()
+{
+
+    gInv3Ph_Interface.i_bus_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 2) - Sim_Get_NodeVoltage(inv3ph_sim.circuit, 4) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_bus_vol).f32;
+    gInv3Ph_Interface.i_A_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 21) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_vc).f32;
+    gInv3Ph_Interface.i_B_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 22) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_vc).f32;
+    gInv3Ph_Interface.i_C_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 23) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_vc).f32;
+    gInv3Ph_Interface.i_A_currL1 = inv3ph_sim.lA1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL1).f32;
+    gInv3Ph_Interface.i_B_currL1 = inv3ph_sim.lB1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_currL1).f32;
+    gInv3Ph_Interface.i_C_currL1 = inv3ph_sim.lC1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_currL1).f32;
+    gInv3Ph_Interface.i_A_currL2 = inv3ph_sim.lA2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL2).f32;
+    gInv3Ph_Interface.i_B_currL2 = inv3ph_sim.lB2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_currL2).f32;
+    gInv3Ph_Interface.i_C_currL2 = inv3ph_sim.lC2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_currL2).f32;
+    Inv3Ph_Set_InputData(&gInv3Ph_Interface);
+
+    Comp_3phDecouple_Run(&gDecouple_vc, inv3ph_sim.grid_theta, gInv3Ph_Data.phase_A.vol.inst,
+        gInv3Ph_Data.phase_B.vol.inst,
+        gInv3Ph_Data.phase_C.vol.inst);
+
+    Comp_3phDecouple_Run(&gDecouple_iL1, inv3ph_sim.grid_theta, gInv3Ph_Data.phase_A.cur.inst,
+        gInv3Ph_Data.phase_B.cur.inst,
+        gInv3Ph_Data.phase_C.cur.inst);
+
+    Comp_3phDecouple_Run(&gDecouple_iL2, inv3ph_sim.grid_theta, gInv3Ph_Data.phase_A.curL2.inst,
+        gInv3Ph_Data.phase_B.curL2.inst,
+        gInv3Ph_Data.phase_C.curL2.inst);
+
+    gInv3Ph_Data.decouple_vc = gDecouple_vc.o_decouple;
+    gInv3Ph_Data.decouple_iL1 = gDecouple_iL1.o_decouple;
+    gInv3Ph_Data.decouple_iL2 = gDecouple_iL2.o_decouple;
+    float v_alpha = gDecouple_vc.abc_to_pnz.alpha_p;
+    float v_beta = gDecouple_vc.abc_to_pnz.beta_p;
+    float i_alpha = gDecouple_iL2.abc_to_pnz.alpha_p;
+    float i_beta = gDecouple_iL2.abc_to_pnz.beta_p;
+    gInv3Ph_Data.pwr_p = (v_alpha * i_alpha + v_beta * i_beta) * 1.5f;
+    gInv3Ph_Data.pwr_q = (v_alpha * i_beta - v_beta * i_alpha) * 1.5f;
+
+    gInv3Ph_CalcData.bus_volt = gInv3Ph_Interface.i_bus_vol;
+    gInv3Ph_CalcData.vc_dp = gDecouple_vc.o_decouple.dp;
+    gInv3Ph_CalcData.vc_qp = gDecouple_vc.o_decouple.qp;
+    gInv3Ph_CalcData.vc_zp = gDecouple_vc.o_decouple.zp;
+    gInv3Ph_CalcData.iL1_dp = gDecouple_iL1.o_decouple.dp;
+    gInv3Ph_CalcData.iL1_qp = gDecouple_iL1.o_decouple.qp;
+    gInv3Ph_CalcData.iL2_dp = gDecouple_iL2.o_decouple.dp;
+    gInv3Ph_CalcData.iL2_qp = gDecouple_iL2.o_decouple.qp;
+    gInv3Ph_CalcData.vc_dn = gDecouple_vc.o_decouple.dn;
+    gInv3Ph_CalcData.vc_qn = gDecouple_vc.o_decouple.qn;
+    gInv3Ph_CalcData.iL1_dn = gDecouple_iL1.o_decouple.dn;
+    gInv3Ph_CalcData.iL1_qn = gDecouple_iL1.o_decouple.qn;
+    gInv3Ph_CalcData.iL2_dn = gDecouple_iL2.o_decouple.dn;
+    gInv3Ph_CalcData.iL2_qn = gDecouple_iL2.o_decouple.qn;
+    gInv3Ph_CalcData.w = 3.1415926 * 2 * 50.0f;
+    gInv3Ph_CalcData.Ts = 5e-5f;
+    gInv3Ph_CalcData.state = gInv3Ph_Fsm.current_state_id;
+    gInv3Ph_CalcData.volt_ref = gInv3Ph_Data.loop_vol_ref;
+    gInv3Ph_CalcData.theta = inv3ph_sim.grid_theta;
+
+    Inv3Ph_Calc_Run();
+
+}
+
+void cpu_func()
+{
+    Inv3Ph_Set_EnRun(1);
+    Inv3Ph_Run();
+    static float theta_real;
+    theta_real += 314.15926 * CNTL_TIME;
+    float duty_a = gInv3Ph_CalcData.duty_A;
+    float duty_b = gInv3Ph_CalcData.duty_B;
+    float duty_c = gInv3Ph_CalcData.duty_C;
+    // duty_a = 0.5 * sin(theta_real);
+    // duty_c = 0.5 * sin(theta_real + 2.0 * 3.1415926 / 3.0);
+    // duty_b = 0.5 * sin(theta_real + 4.0 * 3.1415926 / 3.0);
+    inv3ph_sim.params.duty_a = duty_a;
+    inv3ph_sim.params.duty_b = duty_b;
+    inv3ph_sim.params.duty_c = duty_c;
+
+    Power1Ph_Run(&pwr_a, gInv3Ph_Data.phase_A.vol.inst, gInv3Ph_Data.phase_A.cur.inst);
+    Power1Ph_Run(&pwr_b, gInv3Ph_Data.phase_B.vol.inst, gInv3Ph_Data.phase_B.cur.inst);
+    Power1Ph_Run(&pwr_c, gInv3Ph_Data.phase_C.vol.inst, gInv3Ph_Data.phase_C.cur.inst);
+}
+
+
+void thread_func20k()
+{
+    int isRuned_1 = 1;
+    int isRuned_2 = 1;
+    Inv3Ph_Init();
+    Inv3Ph_Calc_Init();
+    Power1Ph_Init(&pwr_a, 50.0f, CNTL_FREQ, 1.414f);
+    Power1Ph_Init(&pwr_b, 50.0f, CNTL_FREQ, 1.414f);
+    Power1Ph_Init(&pwr_c, 50.0f, CNTL_FREQ, 1.414f);
+
+    gInv3Ph_CalcData.pwr_pa_ref = 0;
+    gInv3Ph_CalcData.pwr_pb_ref = 0;
+    gInv3Ph_CalcData.pwr_pc_ref = 0;
+    gInv3Ph_CalcData.pwr_qa_ref = 0;
+    gInv3Ph_CalcData.pwr_qb_ref = 0;
+    gInv3Ph_CalcData.pwr_qc_ref = 0;
+
+    while(1) {
+        volatile int run_count_period = run_count % (int)(REALTIME_FREQ / 20000);
+        if(run_count_period < (int)(REALTIME_FREQ / CNTL_FREQ / 4)) {
+            if(!isRuned_1) {
+
+                isRuned_1 = 1;
+                cla_func();
+                cpu_func();
+            }
+        } else {
+            isRuned_1 = 0;
+        }
+        if(run_count_period > (int)(REALTIME_FREQ / CNTL_FREQ / 4 * 3)) {
+            if(isRuned_2)
+                continue;
+            isRuned_2 = 1;
+
+        } else {
+            isRuned_2 = 0;
+        }
+    }
+}
+
+void* busywait_timer_thread20k(void* arg) {
+
+    thread_func20k();
+
+    return NULL;
+}
+
 int setup_real_time_thread() {
-    printf("正在设置BusyWait高精度定时器...\n");
-
-    // 优化系统中断分布和CPU隔离
-    if(getuid() == 0) {  // 检查是否有root权限
-        optimize_interrupts_for_realtime();
-        optimize_cpu_isolation(10);  // 优化CPU10 (专用定时器核心)
-
-        // 尝试停止irqbalance服务来防止中断重新分布
-        printf("尝试停止irqbalance服务...\n");
-        system("systemctl stop irqbalance 2>/dev/null || service irqbalance stop 2>/dev/null || true");
-
-        // 设置CPU调度器为性能模式
-        printf("设置CPU频率调节器为performance模式...\n");
-        system("echo performance > /sys/devices/system/cpu/cpu10/cpufreq/scaling_governor 2>/dev/null || true");
-
-        // 禁用CPU10上的自动NUMA平衡
-        system("echo 0 > /proc/sys/kernel/numa_balancing 2>/dev/null || true");
-
-    } else {
-        printf("警告: 需要root权限来优化中断分布和系统设置\n");
-        printf("建议使用: sudo ./your_program\n");
-    }
-
-    // 设置进程级别的实时调度
-    struct sched_param param;
-    param.sched_priority = sched_get_priority_max(SCHED_FIFO) - 1;
-    if(sched_setscheduler(0, SCHED_FIFO, &param) == -1) {
-        perror("sched_setscheduler failed, need root privileges");
-    }
-
-    // 锁定内存
-    if(mlockall(MCL_CURRENT | MCL_FUTURE) == -1) {
-        perror("mlockall failed, need root privileges");
-    }
 
     // 启动忙等待定时器线程
     busywait_running = 1;
@@ -259,11 +258,12 @@ int setup_real_time_thread() {
         return -1;
     }
 
-    printf("BusyWait-based 10kHz timer started successfully\n");
+    if(pthread_create(&busywait_thread_id20k, NULL, busywait_timer_thread20k, NULL) != 0) {
+        perror("pthread_create failed");
+        busywait_running = 0;
+        return -1;
+    }
+
     return 0;
 }
-
-
-
-
 

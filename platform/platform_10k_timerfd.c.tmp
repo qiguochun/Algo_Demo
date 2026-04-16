@@ -17,10 +17,9 @@
 #include <string.h>
 #include <dirent.h>
 // #include <AlgoFw_Comp_SigSin.h>
-#include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
-#include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
+#include "../../Algorithm_Framework/AlgoFw/component/Comp_Rms.h"
+#include "../../Algorithm_Framework/AlgoFw/component/Comp_Pll.h"
 #include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Butterworth2Lpf.h"
-#include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_CIC.h"
 #include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Goertzel.h"
 #include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_Hilbert.h"
 #include "../../Algorithm_Framework/AlgoFw/component/AlgoFw_SlidingGoertzel.h"
@@ -37,9 +36,9 @@ ALGOFW_SIGN_IMPORT(sigsin_2);
 ALGOFW_SIGN_IMPORT(grid_cur_pll);
 ALGOFW_SIGN_IMPORT(grid_cur_rms);
 
-ALGOFW_COMP_BUTTERWORTH2LPF_F32_CREATE(lpf_filter, 20000, 2 * 50 * 3.1415926);
+Comp_BUTTERWORTH2LPF_F32_CREATE(lpf_filter, 20000, 2 * 50 * 3.1415926);
 ALGOFW_GOERTZEL_F32_CREATE(sliding_rms, 50.0f, 20000.0f, 400, 1);
-ALGOFW_COMP_CIC_F32_CREATE(cic_filter, 20000.0f, 20, 1, 1, 20, 0.25);
+Comp_CIC_F32_CREATE(cic_filter, 20000.0f, 20, 1, 1, 20, 0.25);
 
 static AlgoFw_Platform_t _pfm;
 ALgoFw_AdaptiveGoertzel_t adaptive_goertzel;
@@ -47,7 +46,7 @@ ALgoFw_AdaptiveGoertzel_t adaptive_goertzel;
 
 ALGOFW_PLATFORM_REGISTER(&_pfm, timer20k)
 
-ALgoFw_Comp_Sogi_t sogi;
+Comp_Sogi_t sogi;
 AlgoFw_Hilbert_Component_t hilbert;
 IterativeRealTimeFitter fitter;
 CIC_Filter_t filter;
@@ -114,7 +113,7 @@ float test_rms = 0;
 
 SimPV_Params_t pv_sim;
 MPPT_Controller_t g_mppt_ctrl = { 0 };
-ALgoFw_Comp_Notch_t notch;
+Comp_Notch_t notch;
 float test_f = 0;
 // static AlgoFw_Platform_t _pfm;
 
@@ -242,15 +241,15 @@ void* high_precision_timer_thread(void* arg) {
 
     // 设置参数
 
-    // algo_float32_t VBus_input = 400.0f;  // 输入母线电压 400V
-    // algo_float32_t CBus = 2200e-6f;      // 母线电容 2200μF
-    // algo_float32_t RBus = 1.0f;          // 母线内阻 0.1Ω (模拟电源内阻)
-    // algo_float32_t L = 640e-6f;            // 滤波电感 1mH
-    // algo_float32_t C = 34e-6f;           // 滤波电容 10μF
-    // algo_float32_t Rload = 3.0f;        // 负载电阻 50Ω
-    // algo_float32_t Ts = 1 / 20000.0f;           // 采样时间 10μs (100kHz)
-    // algo_float32_t Rds_on = 0.01f;       // 开关管导通电阻 10mΩ
-    // algo_float32_t Vf_diode = 0.7f;      // 二极管正向压降 0.7V
+    // algo_f32_t VBus_input = 400.0f;  // 输入母线电压 400V
+    // algo_f32_t CBus = 2200e-6f;      // 母线电容 2200μF
+    // algo_f32_t RBus = 1.0f;          // 母线内阻 0.1Ω (模拟电源内阻)
+    // algo_f32_t L = 640e-6f;            // 滤波电感 1mH
+    // algo_f32_t C = 34e-6f;           // 滤波电容 10μF
+    // algo_f32_t Rload = 3.0f;        // 负载电阻 50Ω
+    // algo_f32_t Ts = 1 / 20000.0f;           // 采样时间 10μs (100kHz)
+    // algo_f32_t Rds_on = 0.01f;       // 开关管导通电阻 10mΩ
+    // algo_f32_t Vf_diode = 0.7f;      // 二极管正向压降 0.7V
 
 
     // 初始化逆变器模拟器
@@ -277,12 +276,12 @@ void* high_precision_timer_thread(void* arg) {
     // SimPV_Enable(&pv_sim, 1);
     // MPPT_Init(&g_mppt_ctrl);
 
-    AlgoFw_Comp_Notch_F32_Init(&notch,
+    Comp_Notch_F32_Init(&notch,
         F32_TO_UN(2 * 2 * 50 * 3.1415926),  // 陷波频率 1000Hz
         F32_TO_UN(0.00005f),  // 采样时间间隔 10us
         F32_TO_UN(1),  // c1系数
         F32_TO_UN(0.00001)); // c2系数
-    // AlgoFw_Comp_Notch_F32_SetParams(&notch, 1000.0f, 100.0f, 0.707f);
+    // Comp_Notch_F32_SetParams(&notch, 1000.0f, 100.0f, 0.707f);
     // ALgoFw_SlidingGoertzel_t sliding_goertzel = { 0 };
     AlgoFw_SlidingGoertzel_F32_Init(&sliding_goertzel,
         F32_TO_UN(50.0f),
@@ -340,7 +339,7 @@ void* high_precision_timer_thread(void* arg) {
     config.enable_overflow_protection = 1;
 
     // 初始化滤波器
-    algo_int8_t result = CIC_Filter_Init(&filter, &config);
+    algo_i8_t result = CIC_Filter_Init(&filter, &config);
 
     sim_inv_init(&inverter,
         1e-6,      // 采样周期 50μs
@@ -395,7 +394,7 @@ void* high_precision_timer_thread(void* arg) {
             // 执行定时任务
             ALGOFW_SIGN_IMPORT(sigsin_unit);
 
-            // float err = 1.414f * 230.0f - (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32;
+            // float err = 1.414f * 230.0f - (((Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32;
             // float kp = 0.01f;
             // float ki = 2.0f;
             // float kd = 0.0f;
@@ -420,7 +419,7 @@ void* high_precision_timer_thread(void* arg) {
                 = ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->amplitude.f32;
             float in100 = ((ALgoFw_Comp_SigSin_t*)ALGOFW_SIGN_GET_FROM_NAME(sigsin_2)->component)->output[0].f32;
 
-            float fhs = (((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->sig_freq.f32;
+            float fhs = (((Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->sig_freq.f32;
             // float a = 1 - expf(-2.0 * 3.1415926f * 50 / 20000.0);
             // test_rms = sqrtf(a * in * in + (1 - a) * test_rms * test_rms);
 
@@ -437,7 +436,7 @@ void* high_precision_timer_thread(void* arg) {
             // test_f = A1 * 0.7071; // 1/sqrt(2)
             static int tcnt = 0;
             AlgoFw_Var_Un_t fit_amplitude, fit_frequency, fit_phase, fit_offset;
-            algo_uint32_t is_stable, fast_mode;
+            algo_u32_t is_stable, fast_mode;
 
             // iterative_fitter_add_sample(&fitter, in);
             // iterative_fitter_get_results(&fitter, &fit_amplitude, &fit_frequency, 
@@ -459,28 +458,28 @@ void* high_precision_timer_thread(void* arg) {
 
             // test_rms = AlgoFw_CIC_F32_ProcessWithExternalFreq(&cic_filter,
             //     F32_TO_UN(in),
-            //     F32_TO_UN((((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->f_filter.f32 / 6.283f),
+            //     F32_TO_UN((((Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->f_filter.f32 / 6.283f),
             //     (1)).f32;
 
             // test_f = cic_filter.rms_effective_window_size.f32;
             // test_f = AlgoFw_Goertzel_Run_F32(&sliding_rms, F32_TO_UN(in)).f32;
             float rms;
             // CIC_Filter_Process_F32(&filter, test_rms, &rms);
-            // test_f=rms+(70.0f-(((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->sig_freq.f32)*0.1f;
+            // test_f=rms+(70.0f-(((Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->sig_freq.f32)*0.1f;
             // test_f=rms+(70.0f-fhs)*0.1f+(60.0f-fhs)*0.025;
             // test_f=rms;
             // Adaptive_CIC_Filter_SetTargetFreq(&adaptive_filter, 1.0);
             // Adaptive_CIC_Filter_Process(&adaptive_filter, test_rms, &test_f);
             // last_in = in;
-            // AlgoFw_Comp_Notch_F32_UpdateParam(&notch,
+            // Comp_Notch_F32_UpdateParam(&notch,
             //     F32_TO_UN(2 * ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32),
             //     F32_TO_UN(0.00005),
             //     F32_TO_UN(1.0),
             //     F32_TO_UN(0.00001));
-            // AlgoFw_Comp_Notch_F32_Run(&notch, F32_TO_UN(test_rms));
+            // Comp_Notch_F32_Run(&notch, F32_TO_UN(test_rms));
 
             // 3. 每R个点，进行梳状滤波和降采样
-            sogi.wn.f32 = 2 * (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->f_filter.f32; // SOGI滤波器的中心频率
+            sogi.wn.f32 = 2 * (((Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->f_filter.f32; // SOGI滤波器的中心频率
 
             if(test_f != last_in) {
                 // 发生变化，更新状态

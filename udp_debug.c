@@ -7,65 +7,20 @@
 #include <pthread.h>
 #include <math.h>
 #include <signal.h>
-#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
 #include <stdlib.h>
-#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
 #include "Demo_Config.h"
-#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
-#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
-#include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
-#include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
-#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_BiquadLpf2.h"
-#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Butterworth2Lpf.h"
-#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
-#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
-#include "../Algorithm_Framework/AlgoFw/package/sim_inv/sim_inv.h"
-#include "../Algorithm_Framework/AlgoFw/package/sim_pv/sim_pv.h"
-#include "mppt.h"
-#include "../Algorithm_Framework/AlgoFw/package/sim_energy/sim_energy.h"
-ALGOFW_PLATFORM_IMPORT(timer20k);
+#include "AlgoFw/package/sim_spice/sim_inv3ph.h"
+#include "AlgoFw/component/Comp_3phDecouple.h"
+#include "AlgoFw/component/Comp_Fll_3ph.h"
+#include "AlgoFw/package/cntl/inverter_3ph/inverter_3ph_def.h"
+#include "power_calc_1ph.h"
 
-ALGOFW_SIGN_IMPORT(grid_vol);
-ALGOFW_SIGN_IMPORT(grid_cur);
-ALGOFW_SIGN_IMPORT(sigsin_2);
-ALGOFW_SIGN_IMPORT(grid_cur_pll);
-ALGOFW_SIGN_IMPORT(grid_cur_rms);
-ALGOFW_SIGN_IMPORT(sigsin_unit);
+extern Sim_Inv3Ph_t inv3ph_sim;
+extern Inv3Ph_Decouple_t gDecouple_iL1;
+extern Power1Ph_t pwr_a;
+extern Power1Ph_t pwr_b;
+extern Power1Ph_t pwr_c;
 
-extern SimPV_Params_t pv_sim;
-extern MPPT_Controller_t g_mppt_ctrl;
-extern ALgoFw_Comp_Butterworth2LPF_t lpf_filter;
-
-static algo_float32_t simulate_pv_current(algo_float32_t voltage, 
-                                         algo_float32_t irradiance, 
-                                         algo_float32_t temperature)
-{
-    // 简化的光伏模型
-    const algo_float32_t voc = 400.0f;      // 开路电压
-    const algo_float32_t isc = 9.0f;       // 短路电流
-    const algo_float32_t vmp = 320.0f;      // 最大功率点电压
-    const algo_float32_t imp = 9.325f;       // 最大功率点电流
-    
-    // 考虑光照和温度影响
-    algo_float32_t irr_factor = irradiance / 1000.0f;
-    algo_float32_t temp_factor = 1.0f - 0.004f * (temperature - 25.0f);
-    
-    // 简化的I-V特性曲线
-    algo_float32_t current = 0.0f;
-    if (voltage < voc * temp_factor) {
-        current = isc * irr_factor * temp_factor * (1.0f - exp((voltage - voc * temp_factor) / 5.0f));
-        if (current < 0) current = 0.0f;
-    }
-    
-    return current;
-}
-
-extern float pwr_inv;
-extern float pwr_load;
-extern float pwr_pv;
-extern float pwr_chg;
-extern ALgoFw_Comp_Notch_t notch;
-extern sim_inv_t inverter;
 void* udp_send_thread(void* arg) {
     // 屏蔽实时信号，避免usleep被中断
     sigset_t set;
@@ -95,36 +50,58 @@ void* udp_send_thread(void* arg) {
     float* debug_cache = buf;
 
     while(1) {
-        static float v=0;
-        v+=0.1*0.01;
-        float pw=simulate_pv_current(v, 1000.0f, 25.0f);
-        if(v > 1000.0f)v=1000.0f;
-        float d = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32;
-        float q = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.q.f32;
+        static float v = 0;
+        v += 0.1 * 0.01;
+        // float pw=simulate_pv_current(v, 1000.0f, 25.0f);
+        if(v > 1000.0f)v = 1000.0f;
+        // float d = (((Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32;
+        // float q = (((Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.q.f32;
         // 构造数据包：前4字节为0x00，后跟sinValue，pll.vol_rms，最后加4字节0x00,0x00,0x80,0x7F
         // memcpy(buf, arg, 4*UDP_DATA_COUNT);
-        debug_cache[0] = ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->output.signs[0].f32;
-        debug_cache[1] = sim_energy_get_pwr_inv();
-        debug_cache[2] = sim_energy_get_pwr_load();
-        debug_cache[3] = sim_energy_get_pwr_pv();
-        debug_cache[4] = sim_energy_get_pwr_bat();
-        debug_cache[5] = sim_energy_get_pwr_grid();
-        debug_cache[6] = sim_energy_get_pwr_chg();
-        debug_cache[7] = sim_energy_get_pwr_nload();
-        debug_cache[8] = sim_energy_get_pwr_opcs();
-        debug_cache[9] = sim_energy_get_pwr_ct();
-        debug_cache[10] = inverter.output.bus_voltage;
-        debug_cache[11] = inverter.output.bus_current;
-        debug_cache[12] = ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32/3.1415926/2.0;
-        debug_cache[13] = (((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->sig_freq.f32; // 保留字段
-        debug_cache[14] = (((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->vol_rms.f32; // 保留字段
-        debug_cache[15] = inverter.state.bus_vc_diff; // 保留字段
+
+        if(inv3ph_sim.cA1==0)
+            continue;
+
+        debug_cache[0] = 0;
+        debug_cache[1] = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 21);
+        debug_cache[2] = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 22);
+        debug_cache[3] = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 23);
+        debug_cache[4] = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 24);
+        debug_cache[5] = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 25);
+        debug_cache[6] = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 26);
+        debug_cache[7] = inv3ph_sim.lA1->base.current;
+        debug_cache[8] = inv3ph_sim.lB1->base.current;
+        debug_cache[9] = inv3ph_sim.lC1->base.current;
+        debug_cache[10] = gDecouple_iL1.o_decouple.dp;
+        debug_cache[11] = gDecouple_iL1.o_decouple.qp;
+        debug_cache[12] = gDecouple_iL1.o_decouple.dn;
+        debug_cache[13] = gDecouple_iL1.o_decouple.qn;
+        debug_cache[14] = pwr_a.P;
+        debug_cache[15] = pwr_b.P;
+        debug_cache[16] = pwr_c.P;
+        debug_cache[17] = pwr_a.Q;
+        debug_cache[18] = pwr_b.Q;
+        debug_cache[19] = pwr_c.Q;
+        debug_cache[20] = 20;
+        debug_cache[21] = 21;
+        debug_cache[22] = 22;
+        debug_cache[23] = 23;
+        debug_cache[24] = 24;
+        debug_cache[25] = 25;
+        debug_cache[26] = 26;
+        debug_cache[27] = 27;
+        debug_cache[28] = 28;
+        debug_cache[29] = 29;
+        debug_cache[30] = 30;
+        debug_cache[31] = 31;
+
+
 
         sendto(sockfd, buf, sizeof(buf), 0, (struct sockaddr*)&servaddr, sizeof(servaddr));
 
         // 使用nanosleep替代usleep，更不容易被信号中断
         struct timespec req = { 0, 1000000 }; // 1ms = 1000000 nanoseconds
-        usleep(100);
+        usleep(10000);
     }
 
     close(sockfd);

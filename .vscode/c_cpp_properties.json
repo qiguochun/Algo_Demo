@@ -1,18 +1,20 @@
 {
-    "configurations": [
-        {
-            "name": "Linux",
-            "includePath": [
-                "${default}",
-                "${workspaceFolder}/**"
-            ],
-            "defines": [
-                "ALGOFW_CHIP_TYPE=ALGOFW_CHIP_TYPE_GCC"
-            ],
-            "cStandard": "c17",
-            "cppStandard": "gnu++17",
-            "configurationProvider": "ms-vscode.makefile-tools"
-        }
-    ],
-    "version": 4
+  "configurations": [
+    {
+      "name": "linux-gcc-x64",
+      "includePath": [
+        "${workspaceFolder}/**",
+        "../Algorithm_Framework"
+      ],
+      "defines": [
+        "ALGOFW_CHIP_TYPE=ALGOFW_CHIP_TYPE_GCC",
+        "constructor(x)="
+      ],
+      "cStandard": "${default}",
+      "cppStandard": "${default}",
+      "compilerPath": "/usr/bin/gcc",
+      "intelliSenseMode": "linux-gcc-x64"
+    }
+  ],
+  "version": 4
 }
