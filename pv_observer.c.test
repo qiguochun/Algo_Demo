@@ -1,0 +1,544 @@
+/**
+ * @file pv_observer.c
+ * @brief 光伏电压混合模式卡尔曼观测器实现（固定测量噪声方差方案）
+ *
+ * 实现说明参见 pv_observer.h 中的算法背景与设计文档。
+ */
+#include "pv_observer.h"
+
+#include <math.h>
+#include <stddef.h>
+
+/* ============================================================
+ * 内部常量
+ * ============================================================ */
+
+/** 防除零保护用的最小正浮点阈值 */
+#define FLOAT_GUARD         (1e-9f)
+
+/* ============================================================
+ * 内部辅助函数
+ * ============================================================ */
+
+/**
+ * @brief 将浮点数限制在 [lo, hi] 区间内
+ *
+ * @param[in] x   输入值
+ * @param[in] lo  下限
+ * @param[in] hi  上限
+ * @return float  限幅后的值
+ */
+static float clampf(float x, float lo, float hi)
+{
+    if (x < lo) {
+        return lo;
+    }
+    if (x > hi) {
+        return hi;
+    }
+    return x;
+}
+
+/* ============================================================
+ * 公共接口实现
+ * ============================================================ */
+
+void PVObserver_Init(PVObserver_t *obs, float L_H, float dt_sec)
+{
+    if (obs == NULL) {
+        return;
+    }
+
+    /* 状态变量：以最大不确定度居中初始化 */
+    obs->alpha_hat        = PV_OBS_DEFAULT_A_HAT;
+    obs->alpha_hat_smooth = PV_OBS_DEFAULT_A_HAT;
+    obs->cov_P            = PV_OBS_DEFAULT_P_INIT;
+
+    /* 物理参数 */
+    obs->inductance_H  = L_H;
+    obs->L_estimate_H  = L_H;
+
+    /* Sage-Husa 自适应 R 初始值 */
+    obs->R1_sh = PV_OBS_DEFAULT_R1_FIXED;
+    obs->R2_sh = PV_OBS_DEFAULT_R2_FIXED;
+
+    /* 模型有效性初始值 */
+    obs->model_validity = PV_OBS_DEFAULT_MODEL_VALIDITY;
+    obs->Voc_estimate   = PV_OBS_DEFAULT_VOC_ESTIMATE;
+
+    /* 预计算 EMA α（1-exp(-dt/τ)），保证任意 dt 下 α∈[0,1] */
+    obs->dt_sec         = dt_sec;
+    obs->alpha_sh       = 1.0f - expf(-dt_sec / PV_OBS_DEFAULT_TAU_MU_SH);
+    obs->alpha_validity = 1.0f - expf(-dt_sec / PV_OBS_DEFAULT_TAU_VALIDITY);
+    obs->alpha_voc_up   = 1.0f - expf(-dt_sec / PV_OBS_DEFAULT_TAU_VOC_UP);
+    obs->alpha_voc_decay= 1.0f - expf(-dt_sec / PV_OBS_DEFAULT_TAU_VOC_DECAY);
+    obs->alpha_L        = 1.0f - expf(-dt_sec / PV_OBS_DEFAULT_TAU_L_EMA);
+    obs->alpha_smooth   = 1.0f - expf(-dt_sec / PV_OBS_DEFAULT_TAU_ALPHA_SMOOTH);
+    obs->Q_discrete     = PV_OBS_DEFAULT_Q_CONT * dt_sec;
+}
+
+void PVObserver_Update(PVObserver_t *obs,
+                       float duty_cycle,
+                       float I_pv_A,
+                       float V_bus_V,
+                       const float *p_V_pv_meas,
+                       float *p_out_alpha,
+                       float *p_out_V_pv,
+                       float *p_out_cov_P)
+{
+    if (obs == NULL) {
+        return;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤1：CCM/DCM 模式电压与临界电流计算
+     *
+     * V_CCM：连续导通模式下的升压输出电压（由占空比线性决定）
+     *   V_CCM = (1 - D) * V_bus
+     *
+     * V_DCM：断续导通模式下的输出电压（电流越小，电压越低）
+     *   令 k = 2·L·f·I_pv（与能量存储相关的中间量）
+     *   V_DCM = k * V_bus / (D² * V_bus + k)
+     *   注：当分母趋近于零时退化为 V_CCM（防除零保护）
+     *
+     * I_crit：CCM/DCM 边界临界电流
+     *   I_crit = D·(1-D)·V_bus / (2·L·f)
+     *   物理含义：实际电流 I_pv ≥ I_crit 时工作在 CCM
+     * -------------------------------------------------------- */
+    const float two_L_f = 2.0f * obs->inductance_H * PV_OBS_SWITCH_FREQ_HZ;
+
+    const float V_ccm = (1.0f - duty_cycle) * V_bus_V;
+
+    /* 钳位负电流为零：V_dcm 公式在负电流下无物理意义 */
+    const float I_pv_nonneg = (I_pv_A > 0.0f) ? I_pv_A : 0.0f;
+
+    /* DCM 电压分母：D²·V_bus + 2·L·f·I_pv */
+    float V_dcm;
+    {
+        float dcm_denominator = duty_cycle * duty_cycle * V_bus_V
+                                + two_L_f * I_pv_nonneg;
+        if (dcm_denominator > FLOAT_GUARD) {
+            V_dcm = (two_L_f * I_pv_nonneg * V_bus_V) / dcm_denominator;
+        } else {
+            /* 极端小电流或参数异常时，退化为 CCM 电压 */
+            V_dcm = V_ccm;
+        }
+    }
+    if (V_dcm < 0.0f) {
+        V_dcm = 0.0f;
+    }
+
+    /* 临界电流：需要 L 和 f 均有效 */
+    float I_crit;
+    if (two_L_f > FLOAT_GUARD) {
+        I_crit = duty_cycle * (1.0f - duty_cycle) * V_bus_V / two_L_f;
+    } else {
+        I_crit = 0.0f;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤2：构造通道1量测 z1（电流比值，归一化到 [0,1]）
+     *
+     * z1 = sigmoid(I_pv / I_crit, k)
+     *      = 1 / (1 + exp(-k · (ρ − 1)))
+     * 物理含义：
+     *   - ρ ≥ 1.5 → z1 → 1（CCM 主导，α 应趋向 1）
+     *   - ρ = 1   → z1 = 0.5（边界，V_CCM=V_DCM，α 取值无影响）
+     *   - ρ < 0.5 → z1 → 0（DCM 主导，α 应趋向 0）
+     * 优于线性 clamp：DCM 深处 α 更接近物理真实值，减弱 V_meas 偏置影响
+     * -------------------------------------------------------- */
+    float meas_z1;
+    if (I_crit > 0.0f) {
+        float ratio = I_pv_A / I_crit;
+#ifdef PV_OBS_USE_SIGMOID_Z1
+        meas_z1 = 1.0f / (1.0f + expf(-PV_OBS_DEFAULT_SIGMOID_K * (ratio - 1.0f)));
+#else
+        meas_z1 = clampf(ratio, 0.0f, 1.0f);
+#endif
+    } else {
+        /* I_crit = 0 说明 L/f 无效或 D=0/1，默认全 CCM */
+        meas_z1 = 1.0f;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤3：卡尔曼预测步（自适应过程噪声）
+     *
+     * 创新量 e1 = z1 - α̂（量测与当前估计的偏差）
+     * 自适应过程噪声：Q = Q_base + λ_q · e1²
+     *   当偏差大时增大 Q，提高追踪速度；偏差小时 Q 趋近 Q_base，
+     *   保持稳态滤波精度。
+     * 先验协方差：P⁻ = P + Q
+     * -------------------------------------------------------- */
+    const float innov_ch1 = meas_z1 - obs->alpha_hat;
+    const float proc_noise_Q = obs->Q_discrete + PV_OBS_DEFAULT_LAMBDA_Q * innov_ch1 * innov_ch1;
+    const float P_prior = obs->cov_P + proc_noise_Q;
+
+    /* --------------------------------------------------------
+     * 步骤4：通道1量测更新（固定 R1）
+     *
+     * 卡尔曼增益：K1 = P⁻ / (P⁻ + R1)
+     * 状态更新：  α̂ ← α̂ + K1 · e1
+     * 协方差更新：P  ← (1 - K1) · P⁻
+     * -------------------------------------------------------- */
+    const float kalman_gain_ch1 = P_prior / (P_prior + PV_OBS_DEFAULT_R1_FIXED);
+    float alpha_after_ch1 = obs->alpha_hat + kalman_gain_ch1 * innov_ch1;
+    float P_after_ch1     = (1.0f - kalman_gain_ch1) * P_prior;
+
+    /* --------------------------------------------------------
+     * 步骤5：通道2量测更新（电压测量，固定 R2）
+     *
+     * 量测构造：
+     *   z2 = clamp((V_pv_meas - V_dcm) / (V_ccm - V_dcm), 0, 1)
+     *   含义：测量电压在 [V_dcm, V_ccm] 区间内的相对位置
+     *
+     * 卡尔曼增益：K2 = P / (P + R2)
+     * 状态更新：  α̂ ← α̂ + K2 · (z2 - α̂)
+     * 协方差更新：P  ← (1 - K2) · P
+     * -------------------------------------------------------- */
+    float alpha_after_ch2;
+    float P_after_ch2;
+
+    const float v_diff = V_ccm - V_dcm;  /* CCM 与 DCM 电压差 */
+
+    /* 通道2始终启用：将 V_meas 映射为 z2 并更新 α̂ */
+    if (fabsf(v_diff) > FLOAT_GUARD) {
+        float meas_z2 = (*p_V_pv_meas - V_dcm) / v_diff;
+        meas_z2 = clampf(meas_z2, 0.0f, 1.0f);
+
+        float innov_ch2         = meas_z2 - alpha_after_ch1;
+        float kalman_gain_ch2   = P_after_ch1 / (P_after_ch1 + PV_OBS_DEFAULT_R2_FIXED);
+        alpha_after_ch2 = alpha_after_ch1 + kalman_gain_ch2 * innov_ch2;
+        P_after_ch2     = (1.0f - kalman_gain_ch2) * P_after_ch1;
+    } else {
+        alpha_after_ch2 = alpha_after_ch1;
+        P_after_ch2     = P_after_ch1;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤6：状态投影与结果更新
+     *
+     * 将 α̂ 约束到物理有效范围 [0, 1]，
+     * 然后计算融合电压估计：
+     *   V_PV_hat = α̂ · V_CCM + (1 - α̂) · V_DCM
+     * -------------------------------------------------------- */
+    obs->alpha_hat = clampf(alpha_after_ch2, 0.0f, 1.0f);
+    obs->cov_P     = P_after_ch2;
+
+    /* α̂ 输出平滑：对 raw alpha_hat 做 EMA，抑制高频抖动 */
+    const float alpha_smooth_ema = obs->alpha_smooth;
+    obs->alpha_hat_smooth = obs->alpha_hat_smooth * (1.0f - alpha_smooth_ema)
+                           + obs->alpha_hat * alpha_smooth_ema;
+
+    /* 输出结果（各输出参数均可选，为 NULL 时跳过） */
+    if (p_out_alpha != NULL) {
+        *p_out_alpha = obs->alpha_hat_smooth;
+    }
+
+    if (p_out_V_pv != NULL) {
+        *p_out_V_pv = obs->alpha_hat_smooth * V_ccm + (1.0f - obs->alpha_hat_smooth) * V_dcm;
+    }
+
+    if (p_out_cov_P != NULL) {
+        *p_out_cov_P = obs->cov_P;
+    }
+}
+
+/* ============================================================
+ *  方案 B：Sage-Husa 自适应 R（用创新量在线估计测量噪声方差）
+ *
+ *  与方案 A 的区别：
+ *    方案 A 使用固定 R（硬件规格标定值），永不改变。
+ *    方案 B 在每个周期用 Sage-Husa 递推更新 R1_sh 和 R2_sh：
+ *      ① 更新 R1：R1_sh = (1-μ)·R1_sh + μ·(innov_ch1² - P_prior)
+ *      ② 更新 R2：R2_sh = (1-μ)·R2_sh + μ·(innov_ch2² - P_after_ch1)
+ *    然后以 R1_sh / R2_sh 替代 R1_fixed / R2_fixed 计算卡尔曼增益。
+ *
+ *  核心公式来自理论：E[ε²] = P⁻ + R_true，因此 R_true ≈ ε² - P⁻。
+ *  用 EMA 平滑 ε² - P⁻ 即可得到噪声方差的无偏估计。
+ * ============================================================ */
+
+void PVObserver_Update_SageHusa(PVObserver_t *obs,
+                                float duty_cycle,
+                                float I_pv_A,
+                                float V_bus_V,
+                                const float *p_V_pv_meas,
+                                float *p_out_alpha,
+                                float *p_out_V_pv,
+                                float *p_out_cov_P)
+{
+    if (obs == NULL) {
+        return;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤1：CCM/DCM 模式电压与临界电流计算（与方案A完全相同）
+     * -------------------------------------------------------- */
+    const float two_L_f = 2.0f * obs->inductance_H * PV_OBS_SWITCH_FREQ_HZ;
+
+    const float V_ccm = (1.0f - duty_cycle) * V_bus_V;
+
+    /* 钳位负电流为零：V_dcm 公式在负电流下无物理意义 */
+    const float I_pv_nonneg = (I_pv_A > 0.0f) ? I_pv_A : 0.0f;
+
+    float V_dcm;
+    {
+        float dcm_denominator = duty_cycle * duty_cycle * V_bus_V
+                                + two_L_f * I_pv_nonneg;
+        if (dcm_denominator > FLOAT_GUARD) {
+            V_dcm = (two_L_f * I_pv_nonneg * V_bus_V) / dcm_denominator;
+        } else {
+            V_dcm = V_ccm;
+        }
+    }
+    if (V_dcm < 0.0f) {
+        V_dcm = 0.0f;
+    }
+
+    float I_crit;
+    if (two_L_f > FLOAT_GUARD) {
+        I_crit = duty_cycle * (1.0f - duty_cycle) * V_bus_V / two_L_f;
+    } else {
+        I_crit = 0.0f;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤2：构造通道1量测 z1（sigmoid 映射）
+     * -------------------------------------------------------- */
+    float meas_z1;
+    if (I_crit > 0.0f) {
+        float ratio = I_pv_A / I_crit;
+#ifdef PV_OBS_USE_SIGMOID_Z1
+        meas_z1 = 1.0f / (1.0f + expf(-PV_OBS_DEFAULT_SIGMOID_K * (ratio - 1.0f)));
+#else
+        meas_z1 = clampf(ratio, 0.0f, 1.0f);
+#endif
+    } else {
+        meas_z1 = 1.0f;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤3：卡尔曼预测步（自适应过程噪声，与方案A完全相同）
+     * -------------------------------------------------------- */
+    const float innov_ch1 = meas_z1 - obs->alpha_hat;
+    const float proc_noise_Q = obs->Q_discrete + PV_OBS_DEFAULT_LAMBDA_Q * innov_ch1 * innov_ch1;
+    const float P_prior = obs->cov_P + proc_noise_Q;
+
+    /* --------------------------------------------------------
+     * 步骤4：Sage-Husa 更新 R1_sh + 通道1量测更新
+     *
+     * Sage-Husa 核心公式：
+     *   E[ε₁²] = P⁻ + R1_true  →  R1_true ≈ ε₁² - P⁻
+     *   用 EMA 平滑得到无偏估计：
+     *   R1_sh = (1-μ)·R1_sh + μ·(ε₁² - P_prior)
+     *   限幅至 [R1_min, +∞) 防止下溢。
+     *
+     * 然后用 R1_sh 替代 R1_fixed 计算卡尔曼增益。
+     * -------------------------------------------------------- */
+    const float alpha_sh = obs->alpha_sh;
+    obs->R1_sh = (1.0f - alpha_sh) * obs->R1_sh
+                 + alpha_sh * (innov_ch1 * innov_ch1 - P_prior);
+    if (obs->R1_sh < PV_OBS_DEFAULT_R1_MIN) {
+        obs->R1_sh = PV_OBS_DEFAULT_R1_MIN;
+    }
+
+    const float kalman_gain_ch1 = P_prior / (P_prior + obs->R1_sh);
+    float alpha_after_ch1 = obs->alpha_hat + kalman_gain_ch1 * innov_ch1;
+    float P_after_ch1     = (1.0f - kalman_gain_ch1) * P_prior;
+
+    /* --------------------------------------------------------
+     * 步骤5：Sage-Husa 更新 R2_sh + 通道2量测更新
+     * -------------------------------------------------------- */
+    float alpha_after_ch2;
+    float P_after_ch2;
+    float meas_z2 = 0.0f;
+
+    const float v_diff = V_ccm - V_dcm;
+    const float v_diff_abs = fabsf(v_diff);
+
+    if (v_diff_abs > FLOAT_GUARD) {
+        meas_z2 = (*p_V_pv_meas - V_dcm) / v_diff;
+        meas_z2 = clampf(meas_z2, 0.0f, 1.0f);
+
+        const float innov_ch2 = meas_z2 - alpha_after_ch1;
+
+        /* Sage-Husa 递推更新 R2_sh */
+        obs->R2_sh = (1.0f - alpha_sh) * obs->R2_sh
+                     + alpha_sh * (innov_ch2 * innov_ch2 - P_after_ch1);
+        if (obs->R2_sh < PV_OBS_DEFAULT_R2_MIN) {
+            obs->R2_sh = PV_OBS_DEFAULT_R2_MIN;
+        }
+
+        /* DCM 区域通道2权重修正：α̂ 越小传感器偏差影响越大，降低通道2信任度 */
+        float R2_effective = obs->R2_sh;
+        if (obs->alpha_hat_smooth < PV_OBS_DEFAULT_ALPHA_DCM_THRESH) {
+            float dcm_factor = (PV_OBS_DEFAULT_ALPHA_DCM_THRESH - obs->alpha_hat_smooth)
+                              / PV_OBS_DEFAULT_ALPHA_DCM_THRESH;
+            R2_effective = obs->R2_sh * (1.0f + PV_OBS_DEFAULT_R2_DCM_SCALE * dcm_factor);
+        }
+
+        const float kalman_gain_ch2 = P_after_ch1 / (P_after_ch1 + R2_effective);
+        alpha_after_ch2 = alpha_after_ch1 + kalman_gain_ch2 * innov_ch2;
+        P_after_ch2     = (1.0f - kalman_gain_ch2) * P_after_ch1;
+    } else {
+        alpha_after_ch2 = alpha_after_ch1;
+        P_after_ch2     = P_after_ch1;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤5.5：模型有效性评估
+     *
+     * 当两通道对 α 的判断严重矛盾，且电流极小时，说明 Boost 模型
+     * 已经失效（PV 被电池 I-V 特性钳位在 Voc 附近，DCM/CCM
+     * 公式均无法正确预测 V_PV）。
+     *
+     * 检测信号：
+     *   1. |z1 - z2| > invalid_z_diff  → 通道矛盾
+     *   2. curr_ratio < invalid_curr_ratio → 电流极小（接近开路）
+     *   3. V_ccm - Voc_est > invalid_V_ccm_excess → CCM 模型不可达
+     * -------------------------------------------------------- */
+    const float z_discord = fabsf(meas_z1 - meas_z2);
+
+    float vccm_excess = (V_ccm > obs->Voc_estimate)
+                        ? (V_ccm - obs->Voc_estimate) : 0.0f;
+
+    int model_is_invalid = 0;
+    if (z_discord > PV_OBS_DEFAULT_INVALID_Z_DIFF
+        && meas_z1 < PV_OBS_DEFAULT_INVALID_CURR_RATIO) {
+        model_is_invalid = 1;
+    }
+    if (vccm_excess > PV_OBS_DEFAULT_INVALID_VCCM_EXCESS
+        && meas_z1 < PV_OBS_DEFAULT_INVALID_CURR_RATIO) {
+        model_is_invalid = 1;
+    }
+
+    /* 模型可信度一阶平滑（避免单周期误判跳变） */
+    const float target_validity = model_is_invalid ? 0.0f : 1.0f;
+    const float alpha_validity = obs->alpha_validity;
+    obs->model_validity = obs->model_validity
+                          * (1.0f - alpha_validity)
+                          + target_validity * alpha_validity;
+
+    /* 模型严重失效时使 α̂ 向 z2 收敛（V_PV_hat 自然 = V_meas） */
+    if (obs->model_validity < PV_OBS_MODEL_INVALID_THRESHOLD) {
+        alpha_after_ch2 = meas_z2;
+        P_after_ch2     = PV_OBS_DEFAULT_P_INIT;
+    }
+
+    /* --------------------------------------------------------
+     * 步骤6：状态投影与结果更新
+     * -------------------------------------------------------- */
+    obs->alpha_hat = clampf(alpha_after_ch2, 0.0f, 1.0f);
+    obs->cov_P     = P_after_ch2;
+
+    /* α̂ 输出平滑：对 raw alpha_hat 做 EMA，抑制高频抖动 */
+    const float alpha_smooth_ema = obs->alpha_smooth;
+    obs->alpha_hat_smooth = obs->alpha_hat_smooth * (1.0f - alpha_smooth_ema)
+                           + obs->alpha_hat * alpha_smooth_ema;
+
+    if (p_out_alpha != NULL) {
+        *p_out_alpha = obs->alpha_hat_smooth;
+    }
+
+    if (p_out_V_pv != NULL) {
+        *p_out_V_pv = obs->alpha_hat_smooth * V_ccm + (1.0f - obs->alpha_hat_smooth) * V_dcm;
+    }
+
+    if (p_out_cov_P != NULL) {
+        *p_out_cov_P = obs->cov_P;
+    }
+}
+
+/* ============================================================
+ *  PVObserver_UpdateVoc：在线 Voc 估计
+ *
+ *  策略：
+ *    - 仅当 I_pv_A 极小（PV 接近开路）且 V_pv_meas > 0.95 * Voc_est
+ *      时执行向上追踪（EMA）
+ *    - 同时以极慢速度向标称值衰减，防止长期不更新导致估计过时
+ * ============================================================ */
+void PVObserver_UpdateVoc(PVObserver_t *obs, float V_pv_meas, float I_pv_A)
+{
+    if (obs == NULL) {
+        return;
+    }
+
+    /* 电流极小时 PV 接近开路，此时的 V_meas 接近 Voc */
+    const float alpha_voc_up = obs->alpha_voc_up;
+    if (I_pv_A < 0.15f && V_pv_meas > obs->Voc_estimate * 0.95f) {
+        obs->Voc_estimate = obs->Voc_estimate * (1.0f - alpha_voc_up)
+                           + V_pv_meas * alpha_voc_up;
+    }
+
+    /* 极缓慢向标称值衰减 */
+    const float alpha_voc_decay = obs->alpha_voc_decay;
+    obs->Voc_estimate = obs->Voc_estimate * (1.0f - alpha_voc_decay)
+                        + PV_OBS_DEFAULT_VOC_ESTIMATE * alpha_voc_decay;
+}
+
+/* ============================================================
+ *  PVObserver_UpdateInductance：在线电感估计
+ *
+ *  在 DCM 工况下利用 DCM 平均电流公式反算电感：
+ *    L_est = V_meas * D² * V_bus / (2 * f * I * (V_bus − V_meas))
+ *
+ *  更新条件（全部满足）：
+ *    - α̂ < 0.5（DCM 区域，DCM 公式成立）
+ *    - I > L_i_min（电流足够大，避免除零/噪声放大）
+ *    - V_bus − V_meas > L_vbus_margin（未贴近 Voc）
+ *    - 0.05 < D < 0.95（占空比在正常范围）
+ *
+ *  估计值通过 EMA 平滑，并缓慢反馈到内部 inductance_H。
+ * ============================================================ */
+void PVObserver_UpdateInductance(PVObserver_t *obs, float V_pv_meas, float I_pv_A,
+                                  float V_bus_V, float duty_cycle)
+{
+    if (obs == NULL) {
+        return;
+    }
+
+    /* 条件1：仅在 DCM 区域更新 */
+    if (obs->alpha_hat > PV_OBS_DEFAULT_L_DCM_THRESH) {
+        return;
+    }
+
+    /* 条件2：电流足够大 */
+    if (I_pv_A < PV_OBS_DEFAULT_L_I_MIN) {
+        return;
+    }
+
+    /* 条件3：未贴近 Voc（DCM 公式在 Voc 附近不可靠） */
+    if (V_bus_V - V_pv_meas < PV_OBS_DEFAULT_L_VBUS_MARGIN) {
+        return;
+    }
+
+    /* 条件4：占空比在正常范围 */
+    if (duty_cycle < 0.05f || duty_cycle > 0.95f) {
+        return;
+    }
+
+    /* L_est = V_meas * D² * V_bus / (2 * f * I * (V_bus − V_meas)) */
+    float two_f_I = 2.0f * PV_OBS_SWITCH_FREQ_HZ * I_pv_A;
+    float denominator = two_f_I * (V_bus_V - V_pv_meas);
+    if (denominator < 1e-9f) {
+        return;
+    }
+
+    float L_est = V_pv_meas * duty_cycle * duty_cycle * V_bus_V / denominator;
+
+    /* 安全限幅 */
+    if (L_est < PV_OBS_DEFAULT_L_EST_MIN) {
+        L_est = PV_OBS_DEFAULT_L_EST_MIN;
+    }
+    if (L_est > PV_OBS_DEFAULT_L_EST_MAX) {
+        L_est = PV_OBS_DEFAULT_L_EST_MAX;
+    }
+
+    /* EMA 平滑 L_estimate_H（对外输出） */
+    const float alpha_L = obs->alpha_L;
+    obs->L_estimate_H = obs->L_estimate_H * (1.0f - alpha_L)
+                       + L_est * alpha_L;
+
+    /* 缓慢反馈到内部 inductance_H（实际影响 V_dcm / I_crit 计算） */
+    obs->inductance_H = obs->inductance_H * (1.0f - alpha_L * 0.5f)
+                       + L_est * alpha_L * 0.5f;
+}

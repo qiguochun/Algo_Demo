@@ -15,14 +15,29 @@
 #include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
 #include "../Algorithm_Framework/AlgoFw/include/AlgoFw_Core.h"
 #include "../Algorithm_Framework/AlgoFw/component/signal/AlgoFw_Comp_SigSin.h"
-#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_BiquadLpf2.h"
-#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Butterworth2Lpf.h"
-#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Rms.h"
-#include "../Algorithm_Framework/AlgoFw/component/AlgoFw_Comp_Pll.h"
-#include "../Algorithm_Framework/AlgoFw/package/sim_inv/sim_inv.h"
-#include "../Algorithm_Framework/AlgoFw/package/sim_pv/sim_pv.h"
+#include "../Algorithm_Framework/AlgoFw/component/Comp_Rms.h"
+#include "../Algorithm_Framework/AlgoFw/component/Comp_Pll.h"
+#include "../Algorithm_Framework/AlgoFw/component/Comp_NoiseVar.h"
+// #include "../Algorithm_Framework/AlgoFw/component/Comp_GCC.h"
+// #include "../Algorithm_Framework/AlgoFw/package/sim_pv/mppt.h"
 #include "mppt.h"
 #include "../Algorithm_Framework/AlgoFw/package/sim_energy/sim_energy.h"
+#include "../Algorithm_Framework/AlgoFw/package/cntl/inverter_3ph/inverter_3ph_def.h"
+#include "../Algorithm_Framework/AlgoFw/component/Comp_3phDecouple.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_spice/sim_spice_comp.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_spice/sim_buck.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_spice/sim_boost.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_spice/sim_boost_pv.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_spice/sim_boost_dual.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_spice/sim_inv3ph.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_spice/sim_inv1ph.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_spice/sim_inv1ph_dual.h"
+#include "../Algorithm_Framework/AlgoFw/component/Comp_Fll_3ph.h"
+#include "../Algorithm_Framework/AlgoFw/component/Comp_Diff.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_energy/energy_ctrl.h"
+#include "../Algorithm_Framework/AlgoFw/package/sim_pv/sim_pv.h"
+#include "../Algorithm_Framework/AlgoFw/package/cntl/pv/pv.h"
+// extern PVObserver_t pv_observer;
 ALGOFW_PLATFORM_IMPORT(timer20k);
 
 ALGOFW_SIGN_IMPORT(grid_vol);
@@ -32,40 +47,30 @@ ALGOFW_SIGN_IMPORT(grid_cur_pll);
 ALGOFW_SIGN_IMPORT(grid_cur_rms);
 ALGOFW_SIGN_IMPORT(sigsin_unit);
 
-extern SimPV_Params_t pv_sim;
-extern MPPT_Controller_t g_mppt_ctrl;
-extern ALgoFw_Comp_Butterworth2LPF_t lpf_filter;
 
-static algo_float32_t simulate_pv_current(algo_float32_t voltage, 
-                                         algo_float32_t irradiance, 
-                                         algo_float32_t temperature)
-{
-    // 简化的光伏模型
-    const algo_float32_t voc = 400.0f;      // 开路电压
-    const algo_float32_t isc = 9.0f;       // 短路电流
-    const algo_float32_t vmp = 320.0f;      // 最大功率点电压
-    const algo_float32_t imp = 9.325f;       // 最大功率点电流
-    
-    // 考虑光照和温度影响
-    algo_float32_t irr_factor = irradiance / 1000.0f;
-    algo_float32_t temp_factor = 1.0f - 0.004f * (temperature - 25.0f);
-    
-    // 简化的I-V特性曲线
-    algo_float32_t current = 0.0f;
-    if (voltage < voc * temp_factor) {
-        current = isc * irr_factor * temp_factor * (1.0f - exp((voltage - voc * temp_factor) / 5.0f));
-        if (current < 0) current = 0.0f;
-    }
-    
-    return current;
-}
-
-extern float pwr_inv;
-extern float pwr_load;
-extern float pwr_pv;
-extern float pwr_chg;
-extern ALgoFw_Comp_Notch_t notch;
-extern sim_inv_t inverter;
+extern float sim_time;
+extern Sim_Boost_PV_t boost_pv;
+extern Comp_Diff_t diff_pv_power;
+extern Comp_Diff_t diff_pv_v;
+extern float dVref_show, Vref_show;
+extern EnergyCtrlOutput_t* energy_ctrl_output;
+extern SimPV_Params_t pv_sim[4];
+extern float i_err_sum;
+extern float gCurPv[4];
+extern float gPwrLim;
+extern Comp_NoiseVar_t noise_var_vol;
+extern Comp_NoiseVar_t noise_var_curr;
+extern Comp_NoiseVar_t noise_var_pwr1;
+extern float sim_time;
+// extern Comp_GCC_Handle_t Gcc_handle;
+// extern Comp_GCC_Config_t Gcc_config;
+// extern Comp_GCC_Result_t Gcc_result;
+extern float sina, sinb;
+extern Comp_Rms_t rms;
+extern float vref, v_ent, ccm_k, ccm_k_i, ccm_k_v, pv_L_est;
+extern float o_A_hat;
+extern float o_v_pv_hat;
+extern float o_p_pv_hat;
 void* udp_send_thread(void* arg) {
     // 屏蔽实时信号，避免usleep被中断
     sigset_t set;
@@ -95,36 +100,49 @@ void* udp_send_thread(void* arg) {
     float* debug_cache = buf;
 
     while(1) {
-        static float v=0;
-        v+=0.1*0.01;
-        float pw=simulate_pv_current(v, 1000.0f, 25.0f);
-        if(v > 1000.0f)v=1000.0f;
-        float d = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32;
-        float q = (((ALgoFw_Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.q.f32;
+        // float pw=simulate_pv_current(v, 1000.0f, 25.0f);
+        // float d = (((Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.d.f32;
+        // float q = (((Comp_Spll_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_pll)->component)))->park.q.f32;
         // 构造数据包：前4字节为0x00，后跟sinValue，pll.vol_rms，最后加4字节0x00,0x00,0x80,0x7F
         // memcpy(buf, arg, 4*UDP_DATA_COUNT);
-        debug_cache[0] = ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->output.signs[0].f32;
-        debug_cache[1] = sim_energy_get_pwr_inv();
-        debug_cache[2] = sim_energy_get_pwr_load();
-        debug_cache[3] = sim_energy_get_pwr_pv();
-        debug_cache[4] = sim_energy_get_pwr_bat();
-        debug_cache[5] = sim_energy_get_pwr_grid();
-        debug_cache[6] = sim_energy_get_pwr_chg();
-        debug_cache[7] = sim_energy_get_pwr_nload();
-        debug_cache[8] = sim_energy_get_pwr_opcs();
-        debug_cache[9] = sim_energy_get_pwr_ct();
-        debug_cache[10] = inverter.output.bus_voltage;
-        debug_cache[11] = inverter.output.bus_current;
-        debug_cache[12] = ((ALgoFw_Comp_SigSin_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur)->component))->wn.f32/3.1415926/2.0;
-        debug_cache[13] = (((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->sig_freq.f32; // 保留字段
-        debug_cache[14] = (((ALgoFw_Comp_Rms_t*)(ALGOFW_SIGN_GET_FROM_NAME(grid_cur_rms)->component)))->vol_rms.f32; // 保留字段
-        debug_cache[15] = inverter.state.bus_vc_diff; // 保留字段
+
+        if(boost_pv.v1 == 0)
+            continue;
+        debug_cache[0] = sim_time;
+        debug_cache[1] = gPvData.channel_cntl[0].o_vref;
+        debug_cache[2] = gPvData.channel_cntl[0].volt_inst;
+        debug_cache[3] = gPvData.total_pwr_limit;
+        debug_cache[4] = boost_pv.params.duty_cycle;
+        debug_cache[5] = gPvData.channel_cntl[0].power_inst;
+        debug_cache[6] = gPvData.channel_cntl[0].volt_inst;
+        debug_cache[7] = gPvData.channel_cntl[0].curr_inst;
+        debug_cache[8] = gPvData.channel_cntl[0].pwr_noise_std;
+        debug_cache[9] = gPvData.channel_cntl[0].o_valid;
+        debug_cache[10] = gPvData.channel_cntl[0].ch_state;
+        debug_cache[11] = 0;
+        debug_cache[12] = vref;
+        debug_cache[13] = boost_pv.l1->base.current;
+        debug_cache[14] = v_ent;
+        debug_cache[15] = gPvData.channel_cntl[0].curr_ave;
+        debug_cache[16] = gPvData.channel_cntl[0].curr_ave;
+        debug_cache[17] = ccm_k;
+        debug_cache[18] = ccm_k_v;
+        debug_cache[19] = ccm_k_i;
+        debug_cache[20] = pv_L_est;
+        debug_cache[21] = gPvData.channel_cntl[0].observer.alpha_hat_smooth;
+        debug_cache[22] = debug_cache[22]*0.99+o_v_pv_hat*0.01;
+        debug_cache[23] = o_p_pv_hat;
+        debug_cache[24] = Sim_Get_NodeVoltage(boost_pv.circuit, 1);
+        debug_cache[25] = gPvData.channel_cntl[0].observer.Voc_estimate;
+        debug_cache[26] = 0;
+        debug_cache[27] = 0;
 
         sendto(sockfd, buf, sizeof(buf), 0, (struct sockaddr*)&servaddr, sizeof(servaddr));
 
         // 使用nanosleep替代usleep，更不容易被信号中断
         struct timespec req = { 0, 1000000 }; // 1ms = 1000000 nanoseconds
-        usleep(100);
+        usleep(1000);
+        sched_yield();
     }
 
     close(sockfd);

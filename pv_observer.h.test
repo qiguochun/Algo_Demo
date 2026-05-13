@@ -1,0 +1,354 @@
+/**
+ * @file pv_observer.h
+ * @brief 光伏电压混合模式卡尔曼观测器（固定测量噪声方差方案）
+ *
+ * ============================================================
+ * 算法背景
+ * ============================================================
+ * 升压变换器存在两种工作模式：
+ *   - CCM（连续导通模式）：电感电流连续，输出电压由占空比线性决定：
+ *       V_CCM = (1 - D) * V_bus
+ *   - DCM（断续导通模式）：电感电流在每个周期内归零，输出电压与电流相关：
+ *       V_DCM = (2·L·f·I_PV · V_bus) / (D²·V_bus + 2·L·f·I_PV)
+ *
+ * 实际工作点可能处于 CCM/DCM 边界附近，因此引入混合系数 α：
+ *       V_PV_hat = α · V_CCM + (1 - α) · V_DCM,  α ∈ [0, 1]
+ *   其中 α=1 表示纯 CCM，α=0 表示纯 DCM。
+ *
+ * ============================================================
+ * 观测器设计
+ * ============================================================
+ * 本模块采用单状态标量卡尔曼滤波器估计混合系数 α：
+ *
+ * 状态变量：  x = α（混合系数）
+ * 过程模型：  x[k] = x[k-1] + w[k],  w ~ N(0, Q)
+ * 量测模型（双通道）：
+ *   通道1（电流比值）：z1 = clamp(I_PV / I_crit, 0, 1)
+ *     其中 I_crit = D·(1-D)·V_bus / (2·L·f)
+ *     物理含义：I_PV ≥ I_crit 时 CCM 主导(z1→1)，I_PV < I_crit 时 DCM 主导(z1→0)。
+ *
+ *   通道2（电压测量）：z2 = clamp((V_PV_meas - V_DCM) / (V_CCM - V_DCM), 0, 1)
+ *     仅当 |V_CCM - V_DCM| > 1V（有足够区分度）时启用。
+ *
+ * 过程噪声自适应（抑制漂移）：
+ *   Q = Q_base + λ_q · (z1 - α)²
+ *   创新量大说明模型偏差大，适当增大 Q 以加快追踪。
+ *
+ * ============================================================
+ * 与在线递推 R 方案的区别
+ * ============================================================
+ * 本实现使用硬件规格标定的固定 R，避免测量噪声方差随信号统计漂移
+ * 导致卡尔曼增益失调引起的估计偏置。
+ */
+#ifndef PV_OBSERVER_H
+#define PV_OBSERVER_H
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* ============================================================
+ * 默认参数配置（方案 A 标定值）
+ * ============================================================ */
+
+/** 开关频率（Hz），物理硬件常数 */
+#define PV_OBS_SWITCH_FREQ_HZ           (20000.0f)
+
+/** 混合系数初始估计值（不确定时居中 0.5） */
+#define PV_OBS_DEFAULT_A_HAT        (0.5f)
+
+/** 初始估计协方差（对应 0.5 的最大不确定度） */
+#define PV_OBS_DEFAULT_P_INIT       (0.25f)
+
+/**
+ * 通道1固定测量噪声方差 R1
+ * 来源：电流传感器精度 σ_I = 0.025A，额定电流 I_nom = 2.5A
+ * R1 = (σ_I / I_nom)² = (0.025/2.5)² = 1e-4
+ */
+#define PV_OBS_DEFAULT_R1_FIXED     (0.000025f)
+
+/**
+ * 通道2固定测量噪声方差 R2
+ * 来源：电压传感器精度 σ_V = 0.4V，额定电压 V_nom = 80V
+ * R2 = (σ_V / V_nom)² = (0.4/80)² = 2.5e-5
+ */
+#define PV_OBS_DEFAULT_R2_FIXED     (0.00004f)
+
+/** 连续过程噪声强度（1/s），原 Q_base=1e-5 at dt=50µs → Q_cont=0.2 */
+#define PV_OBS_DEFAULT_Q_CONT           (0.2f)
+
+/** 过程噪声自适应系数 λ_q（创新量增益） */
+#define PV_OBS_DEFAULT_LAMBDA_Q     (0.05f)
+
+/** 通道1噪声方差下限（Sage-Husa 方案 B，防过度自信） */
+#define PV_OBS_DEFAULT_R1_MIN       (1e-5f)
+
+/** 通道2噪声方差下限（Sage-Husa 方案 B） */
+#define PV_OBS_DEFAULT_R2_MIN       (5e-6f)
+
+/** Sage-Husa R 估计时间常数（s），原 α=0.02 at dt=50µs → τ=2.5ms */
+#define PV_OBS_DEFAULT_TAU_MU_SH       (0.0025f)
+
+/**
+ * z1 映射模式选择：
+ *   定义 PV_OBS_USE_SIGMOID_Z1 → sigmoid 映射（DCM 深处偏置更小，有 expf 开销）
+ *   不定义                  → 线性 clamp（简单，零浮点扩展开销）
+ */
+//#define PV_OBS_USE_SIGMOID_Z1
+
+/** z1 sigmoid 陡度参数 k，仅 PV_OBS_USE_SIGMOID_Z1 时生效 */
+#define PV_OBS_DEFAULT_SIGMOID_K    (5.0f)
+
+/* ============================================================
+ * 模型有效性检测参数
+ * ============================================================ */
+
+/** 模型可信度初始值（完全可信） */
+#define PV_OBS_DEFAULT_MODEL_VALIDITY   (1.0f)
+
+/** 在线 Voc 估计初始值（V），后续由 PVObserver_UpdateVoc() 在线更新 */
+#define PV_OBS_DEFAULT_VOC_ESTIMATE     (350.0f)
+
+/**
+ * DCM 区域通道2权重放大系数。
+ * α̂ < alpha_dcm_threshold 时，R2 按比例放大，降低有偏传感器的影响。
+ */
+#define PV_OBS_DEFAULT_R2_DCM_SCALE     (3.0f)
+
+/** DCM 区域判定阈值：α̂ 低于此值认为处于 DCM 区域 */
+#define PV_OBS_DEFAULT_ALPHA_DCM_THRESH (0.3f)
+
+/** 通道矛盾检测阈值：|z1 - z2| 超过此值认为两通道严重矛盾 */
+#define PV_OBS_DEFAULT_INVALID_Z_DIFF   (0.4f)
+
+/** 电流比率阈值：I_PV/I_crit 低于此值 + 通道矛盾 → 模型失效 */
+#define PV_OBS_DEFAULT_INVALID_CURR_RATIO (0.1f)
+
+/** CCM 模型超 Voc 阈值（V）：V_CCM - Voc_est > 此值判定模型不可达 */
+#define PV_OBS_DEFAULT_INVALID_VCCM_EXCESS (30.0f)
+
+/** 模型可信度 EMA 时间常数（s），原 α=0.05 at dt=50µs → τ=1ms */
+#define PV_OBS_DEFAULT_TAU_VALIDITY     (0.001f)
+
+/** 模型失效阈值：model_validity 低于此值判定模型不可信 */
+#define PV_OBS_MODEL_INVALID_THRESHOLD  (0.5f)
+
+/* ============================================================
+ * 在线电感估计参数
+ * ============================================================ */
+
+/** 电感 EMA 时间常数（s），原 α=0.0005 at dt=50µs → τ=0.1s */
+#define PV_OBS_DEFAULT_TAU_L_EMA        (0.1f)
+
+/** α̂ 低于此值才执行 L 估计（DCM 区域） */
+#define PV_OBS_DEFAULT_L_DCM_THRESH     (0.5f)
+
+/** 最小电流阈值（A）：低于此跳过 L 估计 */
+#define PV_OBS_DEFAULT_L_I_MIN          (0.1f)
+
+/** V_bus − V_meas 最小差值（V）：低于此跳过 L 估计 */
+#define PV_OBS_DEFAULT_L_VBUS_MARGIN    (50.0f)
+
+/** L 估计下限（H）：防止异常跳变 */
+#define PV_OBS_DEFAULT_L_EST_MIN        (50e-6f)
+
+/** L 估计上限（H）：防止异常跳变 */
+#define PV_OBS_DEFAULT_L_EST_MAX        (10e-3f)
+
+/** Voc 向上追踪时间常数（s），原 α=0.001 at dt=50µs → τ=50ms */
+#define PV_OBS_DEFAULT_TAU_VOC_UP       (0.05f)
+
+/** Voc 衰减时间常数（s），原 α=0.0001 at dt=50µs → τ=500ms */
+#define PV_OBS_DEFAULT_TAU_VOC_DECAY    (0.5f)
+
+/** α̂ 输出平滑时间常数（s）；EMA 作用于 Kalman 输出，抑制高频抖动 */
+#define PV_OBS_DEFAULT_TAU_ALPHA_SMOOTH (0.5f)
+
+/* ============================================================
+ * 数据类型定义
+ * ============================================================ */
+
+/**
+ * @brief 光伏观测器状态与参数结构体
+ *
+ * 该结构体保存卡尔曼滤波器的完整内部状态和配置参数。
+ * 所有字段均为 float 类型（32位单精度浮点），满足嵌入式实时性要求。
+ */
+typedef struct {
+    /* --- 卡尔曼状态变量 --- */
+
+    /** 混合系数估计值 α̂，范围 [0,1]；α=1 代表纯 CCM，α=0 代表纯 DCM */
+    float alpha_hat;
+
+    /** α̂ 平滑输出值；对 raw alpha_hat 做 EMA 后的结果，抑制高频抖动 */
+    float alpha_hat_smooth;
+
+    /** 后验估计协方差 P；值越大表示对当前估计的不确定度越高 */
+    float cov_P;
+
+    /* --- 物理参数（运行时在线调整） --- */
+
+    /** 电感值 L（单位：H），由在线估计逐周期修正 */
+    float inductance_H;
+
+    /* --- Sage-Husa 噪声方差在线估计（方案 B） --- */
+
+    /** 通道1递推噪声方差 R1_sh；以 R1_fixed 为初值，逐周期用创新量更新 */
+    float R1_sh;
+
+    /** 通道2递推噪声方差 R2_sh；以 R2_fixed 为初值，通道2可用时更新 */
+    float R2_sh;
+
+    /* --- 模型有效性监测 --- */
+
+    /** 模型可信度 [0,1]；1=完全可信，0=模型失效 */
+    float model_validity;
+
+    /** 在线估计的 PV 开口电压 Voc（V） */
+    float Voc_estimate;
+
+    /* --- 在线电感估计 --- */
+
+    /** 在线估计的电感值（H），可通过外部读取供 duty 计算等使用 */
+    float L_estimate_H;
+
+    /* --- 预计算 EMA α（Init 时 1-exp(-dt/τ) 一次性计算） --- */
+
+    float dt_sec;            /**< 控制周期（s） */
+    float alpha_sh;          /**< Sage-Husa R 估计 EMA α */
+    float alpha_validity;    /**< 模型可信度 EMA α */
+    float alpha_voc_up;      /**< Voc 向上追踪 EMA α */
+    float alpha_voc_decay;   /**< Voc 衰减 EMA α */
+    float alpha_L;           /**< 电感估计 EMA α */
+    float alpha_smooth;      /**< α̂ 输出平滑 EMA α */
+    float Q_discrete;        /**< 离散过程噪声 = Q_cont * dt */
+
+} PVObserver_t;
+
+/* ============================================================
+ * 函数声明
+ * ============================================================ */
+
+/**
+ * @brief 初始化光伏观测器
+ *
+ * 使用默认参数（见 PV_OBS_DEFAULT_* 宏）重置观测器所有内部状态，
+ * 并保存硬件参数 L 和 f。
+ *
+ * @param[out] obs    观测器实例指针，不能为 NULL
+ * @param[in]  L_H    电感值（H），须为正数
+ * @param[in]  dt_sec 控制周期（s），如 50e-6 对应 20kHz、0.1 对应 10Hz
+ */
+void PVObserver_Init(PVObserver_t *obs, float L_H, float dt_sec);
+
+/**
+ * @brief 执行观测器单周期更新
+ *
+ * 在每个控制周期调用一次，完成卡尔曼预测 + 量测更新，并输出估计结果。
+ *
+ * @param[in,out] obs          观测器实例指针，不能为 NULL
+ * @param[in]     duty_cycle   占空比 D，建议范围 [0, 1]
+ * @param[in]     I_pv_A       光伏侧电流（A），应为非负值
+ * @param[in]     V_bus_V      直流母线电压（V），应为正值
+ * @param[in]     p_V_pv_meas  电压测量值指针（V），必须非 NULL
+ * @param[out]    p_out_alpha  输出混合系数估计值 α̂；为 NULL 时不输出
+ * @param[out]    p_out_V_pv  输出融合光伏电压估计值（V）；为 NULL 时不输出
+ * @param[out]    p_out_cov_P 输出后验协方差 P；为 NULL 时不输出
+ *
+ * @par 算法步骤：
+ * 1. **模型计算**：根据 D、I_pv、V_bus 计算 V_CCM、V_DCM 及临界电流 I_crit
+ * 2. **通道1量测构造**：z1 = sigmoid(I_pv / I_crit)
+ * 3. **自适应预测步**：计算创新量 e1 = z1 - α̂，自适应 Q，更新先验协方差 P⁻
+ * 4. **通道1量测更新**：卡尔曼增益 K1，更新 α̂ 和 P
+ * 5. **通道2量测更新**：构造 z2 并用固定 R2 执行第二次更新
+ * 6. **状态投影与输出**：将 α̂ 约束到 [0,1]，计算并输出 V_PV_hat
+ *
+ * @note 若 obs 为 NULL，函数直接返回，不执行任何操作。
+ */
+void PVObserver_Update(PVObserver_t *obs,
+                       float duty_cycle,
+                       float I_pv_A,
+                       float V_bus_V,
+                       const float *p_V_pv_meas,
+                       float *p_out_alpha,
+                       float *p_out_V_pv,
+                       float *p_out_cov_P);
+
+/**
+ * @brief 执行观测器单周期更新（Sage-Husa 自适应 R，方案 B）
+ *
+ * 在每个控制周期调用一次。与 PVObserver_Update() 接口完全一致，
+ * 区别在于使用 Sage-Husa 递推在线估计 R1 和 R2，而非使用固定硬件标定值。
+ *
+ * @param[in,out] obs          观测器实例指针，不能为 NULL
+ * @param[in]     duty_cycle   占空比 D，建议范围 [0, 1]
+ * @param[in]     I_pv_A       光伏侧电流（A），应为非负值
+ * @param[in]     V_bus_V      直流母线电压（V），应为正值
+ * @param[in]     p_V_pv_meas  电压测量值指针（V），必须非 NULL
+ * @param[out]    p_out_alpha  输出混合系数估计值 α̂；为 NULL 时不输出
+ * @param[out]    p_out_V_pv  输出融合光伏电压估计值（V）；为 NULL 时不输出
+ * @param[out]    p_out_cov_P 输出后验协方差 P；为 NULL 时不输出
+ *
+ * @par 算法步骤：
+ * 1. **模型计算**：同 PVObserver_Update()——V_CCM、V_DCM、I_crit、z1
+ * 2. **自适应预测步**：同 PVObserver_Update()——创新量 e1，自适应 Q，P⁻
+ * 3. **Sage-Husa 更新 R1**：R1 = (1-μ)·R1 + μ·(e1² - P⁻)，限幅
+ * 4. **通道1量测更新**：用 R1_sh 代替 R1_fixed 计算卡尔曼增益
+ * 5. **Sage-Husa 更新 R2**：R2 = (1-μ)·R2 + μ·(e2² - P1)
+ * 6. **通道2量测更新**：用 R2_sh 代替 R2_fixed 计算卡尔曼增益
+ * 7. **状态投影与输出**：同 PVObserver_Update()
+ *
+ * @note 若 obs 为 NULL，函数直接返回。
+ */
+void PVObserver_Update_SageHusa(PVObserver_t *obs,
+                                float duty_cycle,
+                                float I_pv_A,
+                                float V_bus_V,
+                                const float *p_V_pv_meas,
+                                float *p_out_alpha,
+                                float *p_out_V_pv,
+                                float *p_out_cov_P);
+
+/**
+ * @brief 在线更新 PV 开口电压 Voc 估计值
+ *
+ * 由调用方在适当条件下调用（例如每个控制周期），使用电压测量值
+ * 缓慢追踪最大 PV 电压作为 Voc 估计。
+ *
+ * 更新策略：
+ *   - 仅当 I_pv_A 极小（PV 接近开路）且 V_pv_meas 接近历史最大值时更新
+ *   - 使用 EMA 平滑，向上追踪快、向下衰减慢
+ *   - Voc 估计值用于 V_CCM 可达性判断和 D 下限计算
+ *
+ * @param[in,out] obs        观测器实例指针
+ * @param[in]     V_pv_meas  电压测量值（V）
+ * @param[in]     I_pv_A     光伏电流（A）
+ */
+void PVObserver_UpdateVoc(PVObserver_t *obs, float V_pv_meas, float I_pv_A);
+
+/**
+ * @brief 在线估计 Boost 电感值
+ *
+ * 在 DCM 工况下利用 DCM 公式反算电感值，并用 EMA 平滑。
+ * 估计值自动反馈到内部 inductance_H，使 V_DCM 和 I_crit 计算更准确。
+ *
+ * 更新条件（全部满足）：
+ *   - α̂ < 0.5（DCM 区域）
+ *   - I_pv_A > L_i_min（电流足够大，避免除零）
+ *   - V_bus_V − V_pv_meas > L_vbus_margin（未贴近 Voc）
+ *   - 0.05 < duty_cycle < 0.95（占空比在正常范围）
+ *
+ * @param[in,out] obs        观测器实例指针
+ * @param[in]     V_pv_meas  电压测量值（V）
+ * @param[in]     I_pv_A     光伏电流（A）
+ * @param[in]     V_bus_V    直流母线电压（V）
+ * @param[in]     duty_cycle 当前占空比
+ */
+void PVObserver_UpdateInductance(PVObserver_t *obs, float V_pv_meas, float I_pv_A,
+                                  float V_bus_V, float duty_cycle);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PV_OBSERVER_H */

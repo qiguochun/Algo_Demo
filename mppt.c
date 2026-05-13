@@ -37,31 +37,31 @@ typedef enum {
  */
 typedef struct {
     // 输入参数
-    algo_float32_t pv_voltage;      // 光伏电压 (V)
-    algo_float32_t pv_current;      // 光伏电流 (A)
-    algo_float32_t temperature;     // 光伏板温度 (°C)
-    algo_float32_t irradiance;      // 光照强度 (W/m²)
+    algo_f32_t pv_voltage;      // 光伏电压 (V)
+    algo_f32_t pv_current;      // 光伏电流 (A)
+    algo_f32_t temperature;     // 光伏板温度 (°C)
+    algo_f32_t irradiance;      // 光照强度 (W/m²)
 
     // 输出参数
-    algo_float32_t duty_cycle;      // PWM占空比输出
-    algo_float32_t ref_voltage;     // 参考电压
-    algo_float32_t max_power;       // 最大功率点功率
+    algo_f32_t duty_cycle;      // PWM占空比输出
+    algo_f32_t ref_voltage;     // 参考电压
+    algo_f32_t max_power;       // 最大功率点功率
 
     // 内部状态变量
-    algo_float32_t prev_voltage;    // 上一次电压
-    algo_float32_t prev_current;    // 上一次电流
-    algo_float32_t prev_power;      // 上一次功率
-    algo_float32_t power_sum;       // 功率累加器
-    algo_uint32_t sample_counter;   // 采样计数器
+    algo_f32_t prev_voltage;    // 上一次电压
+    algo_f32_t prev_current;    // 上一次电流
+    algo_f32_t prev_power;      // 上一次功率
+    algo_f32_t power_sum;       // 功率累加器
+    algo_u32_t sample_counter;   // 采样计数器
     MPPT_State_t state;             // 当前状态
-    algo_uint32_t fault_counter;    // 故障计数器
+    algo_u32_t fault_counter;    // 故障计数器
 
     // 扰动方向标志
-    algo_int8_t perturb_direction;  // 扰动方向: +1向上, -1向下
+    algo_i8_t perturb_direction;  // 扰动方向: +1向上, -1向下
 
     // 统计信息
-    algo_float32_t efficiency;      // 跟踪效率
-    algo_uint32_t cycle_count;      // 循环计数
+    algo_f32_t efficiency;      // 跟踪效率
+    algo_u32_t cycle_count;      // 循环计数
 
 } MPPT_Controller_t;
 
@@ -105,7 +105,7 @@ void MPPT_Init(MPPT_Controller_t* mppt)
  * @param current 电流值
  * @return 功率值
  */
-static inline algo_float32_t MPPT_CalculatePower(algo_float32_t voltage, algo_float32_t current)
+static inline algo_f32_t MPPT_CalculatePower(algo_f32_t voltage, algo_f32_t current)
 {
     return voltage * current;
 }
@@ -115,7 +115,7 @@ static inline algo_float32_t MPPT_CalculatePower(algo_float32_t voltage, algo_fl
  * @param voltage 输入电压
  * @return 限制后的电压
  */
-static algo_float32_t MPPT_LimitVoltage(algo_float32_t voltage)
+static algo_f32_t MPPT_LimitVoltage(algo_f32_t voltage)
 {
     if(voltage < MPPT_MIN_VOLTAGE) {
         return MPPT_MIN_VOLTAGE;
@@ -130,7 +130,7 @@ static algo_float32_t MPPT_LimitVoltage(algo_float32_t voltage)
  * @param mppt MPPT控制器指针
  * @return 1表示故障，0表示正常
  */
-static algo_int8_t MPPT_CheckFault(MPPT_Controller_t* mppt)
+static algo_i8_t MPPT_CheckFault(MPPT_Controller_t* mppt)
 {
     // 检查电压范围
     // if (mppt->pv_voltage < MPPT_MIN_VOLTAGE || mppt->pv_voltage > MPPT_MAX_VOLTAGE) {
@@ -156,9 +156,9 @@ static algo_int8_t MPPT_CheckFault(MPPT_Controller_t* mppt)
  */
 static void MPPT_PerturbAndObserve(MPPT_Controller_t* mppt)
 {
-    algo_float32_t current_power = MPPT_CalculatePower(mppt->pv_voltage, mppt->pv_current);
-    algo_float32_t delta_power = current_power - mppt->prev_power;
-    algo_float32_t delta_voltage = mppt->pv_voltage - mppt->prev_voltage;
+    algo_f32_t current_power = MPPT_CalculatePower(mppt->pv_voltage, mppt->pv_current);
+    algo_f32_t delta_power = current_power - mppt->prev_power;
+    algo_f32_t delta_voltage = mppt->pv_voltage - mppt->prev_voltage;
 
     // 判断功率变化方向
     if(fabs(delta_power) > MPPT_POWER_THRESHOLD) {
@@ -180,7 +180,7 @@ static void MPPT_PerturbAndObserve(MPPT_Controller_t* mppt)
     }
 
     // 应用扰动
-    algo_float32_t new_ref_voltage = mppt->ref_voltage +
+    algo_f32_t new_ref_voltage = mppt->ref_voltage +
         (mppt->perturb_direction * MPPT_VOLTAGE_STEP);
 
     // 限制电压范围
@@ -253,8 +253,8 @@ void MPPT_Process(MPPT_Controller_t* mppt)
 
             if(mppt->sample_counter >= MPPT_SAMPLE_COUNT) {
                 // 计算平均功率和效率
-                algo_float32_t avg_power = mppt->power_sum / MPPT_SAMPLE_COUNT;
-                algo_float32_t theoretical_max = mppt->irradiance * 0.20f;  // 假设20%效率
+                algo_f32_t avg_power = mppt->power_sum / MPPT_SAMPLE_COUNT;
+                algo_f32_t theoretical_max = mppt->irradiance * 0.20f;  // 假设20%效率
                 mppt->efficiency = (theoretical_max > 0) ? (avg_power / theoretical_max) * 100.0f : 0.0f;
 
                 mppt->power_sum = 0.0f;
@@ -295,8 +295,8 @@ void MPPT_Process(MPPT_Controller_t* mppt)
  * @param temperature 温度
  * @param irradiance 光照强度
  */
-void MPPT_UpdateInputs(MPPT_Controller_t* mppt, algo_float32_t voltage, algo_float32_t current,
-    algo_float32_t temperature, algo_float32_t irradiance)
+void MPPT_UpdateInputs(MPPT_Controller_t* mppt, algo_f32_t voltage, algo_f32_t current,
+    algo_f32_t temperature, algo_f32_t irradiance)
 {
     if (mppt == NULL) return;
     
@@ -311,7 +311,7 @@ void MPPT_UpdateInputs(MPPT_Controller_t* mppt, algo_float32_t voltage, algo_flo
  * @param mppt MPPT控制器指针
  * @return 占空比值 (0.0 ~ 1.0)
  */
-algo_float32_t MPPT_GetDutyCycle(MPPT_Controller_t* mppt)
+algo_f32_t MPPT_GetDutyCycle(MPPT_Controller_t* mppt)
 {
     if (mppt == NULL) return 0.0f;
     return mppt->duty_cycle;
@@ -322,7 +322,7 @@ algo_float32_t MPPT_GetDutyCycle(MPPT_Controller_t* mppt)
  * @param mppt MPPT控制器指针
  * @return 参考电压值
  */
-algo_float32_t MPPT_GetReferenceVoltage(MPPT_Controller_t* mppt)
+algo_f32_t MPPT_GetReferenceVoltage(MPPT_Controller_t* mppt)
 {
     if (mppt == NULL) return 0.0f;
     return mppt->ref_voltage;
@@ -333,7 +333,7 @@ algo_float32_t MPPT_GetReferenceVoltage(MPPT_Controller_t* mppt)
  * @param mppt MPPT控制器指针
  * @return 最大功率值
  */
-algo_float32_t MPPT_GetMaxPower(MPPT_Controller_t* mppt)
+algo_f32_t MPPT_GetMaxPower(MPPT_Controller_t* mppt)
 {
     if (mppt == NULL) return 0.0f;
     return mppt->max_power;
@@ -344,7 +344,7 @@ algo_float32_t MPPT_GetMaxPower(MPPT_Controller_t* mppt)
  * @param mppt MPPT控制器指针
  * @return 效率百分比
  */
-algo_float32_t MPPT_GetEfficiency(MPPT_Controller_t* mppt)
+algo_f32_t MPPT_GetEfficiency(MPPT_Controller_t* mppt)
 {
     if (mppt == NULL) return 0.0f;
     return mppt->efficiency;
@@ -377,7 +377,7 @@ void MPPT_PrintStatus(MPPT_Controller_t* mppt)
 {
     if (mppt == NULL) return;
     
-    algo_float32_t current_power = MPPT_CalculatePower(mppt->pv_voltage,
+    algo_f32_t current_power = MPPT_CalculatePower(mppt->pv_voltage,
         mppt->pv_current);
 
     printf("\n=== MPPT Status ===\n");
