@@ -85,17 +85,17 @@ void thread_func()
 
     AlgoFw_Var_Un_t mean_val = F32_TO_UN(0.0f);
     AlgoFw_Var_Un_t stddev_val = F32_TO_UN(1.0f);
-    AlgoFw_GaussianNoise_Init(&noise_bus_vol, mean_val, stddev_val, 666);
-    AlgoFw_GaussianNoise_Init(&noise_a_vc, mean_val, stddev_val, 1);
-    AlgoFw_GaussianNoise_Init(&noise_b_vc, mean_val, stddev_val, 2);
-    AlgoFw_GaussianNoise_Init(&noise_c_vc, mean_val, stddev_val, 3);
+    AlgoFw_GaussianNoise_Init(&noise_bus_vol, 0.0f, 1.0f, 666);
+    AlgoFw_GaussianNoise_Init(&noise_a_vc, 0.0f, 1.0f, 1);
+    AlgoFw_GaussianNoise_Init(&noise_b_vc, 0.0f, 1.0f, 2);
+    AlgoFw_GaussianNoise_Init(&noise_c_vc, 0.0f, 1.0f, 3);
     stddev_val = F32_TO_UN(0.2f);
-    AlgoFw_GaussianNoise_Init(&noise_a_currL1, mean_val, stddev_val, 4);
-    AlgoFw_GaussianNoise_Init(&noise_b_currL1, mean_val, stddev_val, 5);
-    AlgoFw_GaussianNoise_Init(&noise_c_currL1, mean_val, stddev_val, 6);
-    AlgoFw_GaussianNoise_Init(&noise_a_currL2, mean_val, stddev_val, 7);
-    AlgoFw_GaussianNoise_Init(&noise_b_currL2, mean_val, stddev_val, 8);
-    AlgoFw_GaussianNoise_Init(&noise_c_currL2, mean_val, stddev_val, 9);
+    AlgoFw_GaussianNoise_Init(&noise_a_currL1, 0.0f, 0.2f, 4);
+    AlgoFw_GaussianNoise_Init(&noise_b_currL1, 0.0f, 0.2f, 5);
+    AlgoFw_GaussianNoise_Init(&noise_c_currL1, 0.0f, 0.2f, 6);
+    AlgoFw_GaussianNoise_Init(&noise_a_currL2, 0.0f, 0.2f, 7);
+    AlgoFw_GaussianNoise_Init(&noise_b_currL2, 0.0f, 0.2f, 8);
+    AlgoFw_GaussianNoise_Init(&noise_c_currL2, 0.0f, 0.2f, 9);
 
     while(1) {
 
@@ -121,16 +121,16 @@ extern float Calc_theta;
 void cla_func()
 {
 
-    gInv3Ph_Interface.i_bus_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 2) - Sim_Get_NodeVoltage(inv3ph_sim.circuit, 4) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_bus_vol).f32;
-    gInv3Ph_Interface.i_A_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 21) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_vc).f32;
-    gInv3Ph_Interface.i_B_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 22) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_vc).f32;
-    gInv3Ph_Interface.i_C_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 23) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_vc).f32;
-    gInv3Ph_Interface.i_A_currL1 = inv3ph_sim.lA1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL1).f32;
-    gInv3Ph_Interface.i_B_currL1 = inv3ph_sim.lB1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_currL1).f32;
-    gInv3Ph_Interface.i_C_currL1 = inv3ph_sim.lC1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_currL1).f32;
-    gInv3Ph_Interface.i_A_currL2 = inv3ph_sim.lA2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL2).f32;
-    gInv3Ph_Interface.i_B_currL2 = inv3ph_sim.lB2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_currL2).f32;
-    gInv3Ph_Interface.i_C_currL2 = inv3ph_sim.lC2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_currL2).f32;
+    gInv3Ph_Interface.i_bus_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 2) - Sim_Get_NodeVoltage(inv3ph_sim.circuit, 4) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_bus_vol);
+    gInv3Ph_Interface.i_A_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 21) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_vc);
+    gInv3Ph_Interface.i_B_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 22) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_vc);
+    gInv3Ph_Interface.i_C_vol = Sim_Get_NodeVoltage(inv3ph_sim.circuit, 23) + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_vc);
+    gInv3Ph_Interface.i_A_currL1 = inv3ph_sim.lA1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL1);
+    gInv3Ph_Interface.i_B_currL1 = inv3ph_sim.lB1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_currL1);
+    gInv3Ph_Interface.i_C_currL1 = inv3ph_sim.lC1->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_currL1);
+    gInv3Ph_Interface.i_A_currL2 = inv3ph_sim.lA2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL2);
+    gInv3Ph_Interface.i_B_currL2 = inv3ph_sim.lB2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_b_currL2);
+    gInv3Ph_Interface.i_C_currL2 = inv3ph_sim.lC2->base.current + 0 * AlgoFw_GaussianNoise_Generate_F32(&noise_c_currL2);
     Inv3Ph_Set_InputData(&gInv3Ph_Interface);
 
     Comp_3phDecouple_Run(&gDecouple_vc, inv3ph_sim.grid_theta, gInv3Ph_Data.phase_A.vol.inst,
