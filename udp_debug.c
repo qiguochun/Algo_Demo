@@ -37,6 +37,7 @@
 #include "../Algorithm_Framework/AlgoFw/package/sim_energy/energy_ctrl.h"
 #include "../Algorithm_Framework/AlgoFw/package/sim_pv/sim_pv.h"
 #include "../Algorithm_Framework/AlgoFw/package/cntl/pv/pv.h"
+#include "../Algorithm_Framework/AlgoFw/component/Comp_DcExtract.h"
 // extern PVObserver_t pv_observer;
 ALGOFW_PLATFORM_IMPORT(timer20k);
 
@@ -71,6 +72,8 @@ extern float vref, v_ent, ccm_k, ccm_k_i, ccm_k_v, pv_L_est;
 extern float o_A_hat;
 extern float o_v_pv_hat;
 extern float o_p_pv_hat;
+extern float pv_l_cur;
+extern Comp_DcExtract_t dc_extract_bus;
 void* udp_send_thread(void* arg) {
     // 屏蔽实时信号，避免usleep被中断
     sigset_t set;
@@ -108,6 +111,12 @@ void* udp_send_thread(void* arg) {
 
         if(boost_pv.v1 == 0)
             continue;
+
+        Pv_Channel_Cntl_t* ch = &gPvData.channel_cntl[0];
+
+        algo_f32_t pv_k = 2 * PV_HW_INDUCTANCE_H * PV_HW_SWITCH_FREQ_HZ * ch->curr_filter;
+        algo_f32_t duty_dcm = M_F_SQRT(fabsf(pv_k) * (ch->bus_volt_filter - ch->o_vref) / (ch->o_vref * ch->bus_volt_filter));
+        algo_f32_t duty_ccm = 1 - ch->o_vref / ch->bus_volt_filter;
         debug_cache[0] = sim_time;
         debug_cache[1] = gPvData.channel_cntl[0].o_vref;
         debug_cache[2] = gPvData.channel_cntl[0].volt_inst;
@@ -119,29 +128,32 @@ void* udp_send_thread(void* arg) {
         debug_cache[8] = gPvData.channel_cntl[0].pwr_noise_std;
         debug_cache[9] = gPvData.channel_cntl[0].o_valid;
         debug_cache[10] = gPvData.channel_cntl[0].ch_state;
-        debug_cache[11] = 0;
-        debug_cache[12] = vref;
+        debug_cache[11] = gPvData.channel_cntl[0].bus_volt_filter;
+        debug_cache[12] = gPvData.channel_cntl[0].bus_voltage;
         debug_cache[13] = boost_pv.l1->base.current;
-        debug_cache[14] = v_ent;
+        debug_cache[14] = pv_l_cur;
         debug_cache[15] = gPvData.channel_cntl[0].curr_ave;
-        debug_cache[16] = gPvData.channel_cntl[0].curr_ave;
+        debug_cache[16] = gPvData.channel_cntl[0].curr_filter;
         debug_cache[17] = ccm_k;
         debug_cache[18] = ccm_k_v;
         debug_cache[19] = ccm_k_i;
         debug_cache[20] = pv_L_est;
         debug_cache[21] = gPvData.channel_cntl[0].observer.alpha_hat_smooth;
-        debug_cache[22] = debug_cache[22]*0.99+o_v_pv_hat*0.01;
+        debug_cache[22] = gPvData.channel_cntl[0].observer.alpha_hat_corrected;
         debug_cache[23] = o_p_pv_hat;
-        debug_cache[24] = Sim_Get_NodeVoltage(boost_pv.circuit, 1);
+        debug_cache[24] = Sim_Get_NodeVoltage(boost_pv.circuit, 3);
         debug_cache[25] = gPvData.channel_cntl[0].observer.Voc_estimate;
-        debug_cache[26] = 0;
-        debug_cache[27] = 0;
+        debug_cache[26] = duty_dcm;
+        debug_cache[27] = duty_ccm;
+        debug_cache[28] = gPvData.channel_cntl[0].observer.L_estimate_H*1000000.0;
+        debug_cache[29] = boost_pv.pv1->base.current * Sim_Get_NodeVoltage(boost_pv.circuit, 1);
+        debug_cache[30] = gPvData.channel_cntl[0].duty_offset;
 
         sendto(sockfd, buf, sizeof(buf), 0, (struct sockaddr*)&servaddr, sizeof(servaddr));
 
         // 使用nanosleep替代usleep，更不容易被信号中断
         struct timespec req = { 0, 1000000 }; // 1ms = 1000000 nanoseconds
-        usleep(1000);
+        usleep(10000);
         sched_yield();
     }
 

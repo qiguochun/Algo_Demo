@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS_DEBUG = -g -w -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include -I../Algorithm_Framework -I./
+CFLAGS_DEBUG = -g -w -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include -I../Algorithm_Framework -I./ -I../Algorithm_Framework/_develop_proj_sim
 CFLAGS_RELEASE = -O2 -w -I../Algorithm_Framework/AlgoFw/component/signal/ -I../Algorithm_Framework/AlgoFw/include -I../Algorithm_Framework
 LDFLAGS = ../Algorithm_Framework/build/libAlgorithm_Framework.a -L/usr/local/lib -lcjson
 LDSCRIPT = algo_demo.lds

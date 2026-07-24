@@ -47,6 +47,7 @@
 #include "AlgoFw/package/sim_spice/sim_inv1ph.h"
 #include "AlgoFw/package/sim_spice/sim_inv1ph_dual.h"
 #include "AlgoFw/package/sim_energy/energy_ctrl.h"
+#include "AlgoFw/component/Comp_DcExtract.h"
 
 float pv_power_max = 12000;
 
@@ -67,6 +68,9 @@ ALGOFW_PLATFORM_REGISTER(&_pfm, timer20k)
 
 #define REALTIME_FREQ 1e7
 #define REALTIME_TIME (1.0f/REALTIME_FREQ)
+
+#define CNTL_LOOP_FREQ 5000.0f
+#define CNTL_LOOP_TIME (1.0f/CNTL_LOOP_FREQ)
 
 static pthread_t busywait_thread_id;
 static pthread_t busywait_thread_id20k;
@@ -105,6 +109,8 @@ extern EnergyCtrlOutput_t* energy_ctrl_output;
 extern EnergyCtrlInput_t* energy_ctrl_input;
 extern algo_f32_t gPwrLim;
 
+Comp_DcExtract_t dc_extract_bus;
+
 float v_ent = 0;
 void InitPv(SimPV_Params_t* p_pv_sim, float mpv, float mpc)
 {
@@ -129,6 +135,8 @@ void InitPv(SimPV_Params_t* p_pv_sim, float mpv, float mpc)
 }
 float test_flag;
 
+float pv_l_cur;
+
 void thread_func()
 {
 
@@ -140,19 +148,19 @@ void thread_func()
     pv_params.capacitor = 600e-6;
     pv_params.capacitor_esr = 0.5;
     pv_params.bus_voltage = 480.0f;
-    pv_params.bus_resistance = 0.1;
+    pv_params.bus_resistance = 1.0;
     pv_params.bus_capacitor = 20e-6;
     pv_params.duty_cycle = 0.0f;
     pv_params.load_resistance = 0.1f;
     pv_params.dt = REALTIME_TIME;
-    pv_params.pwm_frequency = 20000.0f;
+    pv_params.pwm_frequency = 30000.0f;
     pv_params.pv_params.irradiance = 1000.0f; // 光照强度 (W/m²)
     pv_params.pv_params.temperature = 25.0f;   // 温度 (°C)
     pv_params.pv_params.rated_power = 6000.0f; // 额定功率 (W)
-    pv_params.pv_params.open_voltage = 300 / 0.8;   // 开路电压 Voc (V)
-    pv_params.pv_params.short_current = 10.0f / 0.9;  // 短路电流 Isc (A)
-    pv_params.pv_params.mpp_voltage = 300.0f;   // 最大功率点电压 Vmp (V)
-    pv_params.pv_params.mpp_current = 10.0f;   // 最大功率点电流 Imp (A)
+    pv_params.pv_params.open_voltage = 240 / 0.8;   // 开路电压 Voc (V)
+    pv_params.pv_params.short_current = 6.0f / 0.9;  // 短路电流 Isc (A)
+    pv_params.pv_params.mpp_voltage = 240.0f;   // 最大功率点电压 Vmp (V)
+    pv_params.pv_params.mpp_current = 6.0f;   // 最大功率点电流 Imp (A)
 
     Sim_Boost_PV_Init(&boost_pv, &pv_params);
 
@@ -165,7 +173,11 @@ void thread_func()
     // InitPv(&pv_sim[1], 350.0f, 12.0f);
     // InitPv(&pv_sim[2], 350.0f, 16.0f);
     // InitPv(&pv_sim[3], 350.0f, 12.0f);
-
+    float theta = 0;
+    int isRuned_1 = 1;
+    int isRuned_2 = 1;
+    // Comp_DcExtract_F32_Init_Notch(&dc_extract_bus,  100.0f * M_2PI, CNTL_LOOP_TIME, 5.0f, 0.00001f);
+    Comp_DcExtract_F32_Init_SOGI(&dc_extract_bus, 3.0f, 100.0f * M_2PI, CNTL_LOOP_TIME);
     while(1) {
 
         if(++run_count > REALTIME_FREQ) {
@@ -179,13 +191,28 @@ void thread_func()
         // if(PvPwrTotal > 1000) {
         //     test_flag = 1;
         // }
-
         // float busCur = PvPwrTotal / pv_sim[0].actual_bus_voltage;
         // SimPV_SetBusVoltage(&pv_sim[0], 800.0f + busCur * pv_sim[0].bus_resistance);
         // SimPV_SetBusVoltage(&pv_sim[1], 800.0f + busCur * pv_sim[1].bus_resistance);
         // SimPV_SetBusVoltage(&pv_sim[2], 800.0f + busCur * pv_sim[2].bus_resistance);
+        if(theta > 2.0f * M_PI) {
+            theta -= 2.0f * M_PI;
+        }
+        // if(sim_time < 0.2) {
 
+        //     dc_extract_bus.engine.sogi.wn = 100.0f * M_2PI;
+        // } else {
+            //     dc_extract_bus.engine.sogi.wn = 120.0f * M_2PI;
+            //     theta += 120.0f * M_2PI * REALTIME_TIME;
+            //     // boost_pv.v1->base.value = 480.0 + sinf(theta) * 10.0;
+            // }
+        theta += 100.0f * M_2PI * REALTIME_TIME;
+        boost_pv.v1->base.value = 480.0 + sinf(theta) * 20.0;
+// boost_pv.params.duty_cycle = 0.5f;
         Sim_Boost_PV_Step(&boost_pv);
+        algo_f32_t alpha = (algo_f32_t)1000.0f * M_2PI / REALTIME_FREQ;
+        // pv_l_cur = boost_pv.l1->base.current;
+        pv_l_cur = pv_l_cur * (1.0f - alpha) + alpha * boost_pv.l1->base.current;
         // SimPV_Calculate(&pv_sim[0]);
         // SimPV_Calculate(&pv_sim[1]);
         // SimPV_Calculate(&pv_sim[2]);
@@ -247,6 +274,14 @@ void thread_func()
         // gPwrLim = 200;
 
         // sched_yield();
+
+        volatile int run_count_period = run_count % (int)(REALTIME_FREQ / CNTL_LOOP_FREQ);
+        if(run_count_period == 0) {
+
+            sim_time += CNTL_LOOP_TIME;
+            cla_func();
+            cpu_func();
+        }
     }
 
 }
@@ -268,7 +303,10 @@ void cla_func()
     // Calc_Data();
     // if(sim_time >= 0.1)
     //     boost_cntl_run();
-
+    gPvData.bus_volt = Sim_Get_NodeVoltage(boost_pv.circuit, 3);
+    // gPvData.bus_volt = Comp_DcExtract_F32_Run(&dc_extract_bus, Sim_Get_NodeVoltage(boost_pv.circuit, 3));
+    gVolPv[0] = Sim_Get_NodeVoltage(boost_pv.circuit, 1) + 2.0f * AlgoFw_GaussianNoise_Generate_F32(&noise_bus_vol);
+    gCurPv[0] = pv_l_cur + 0.2f * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL1);
     Pv_LoopData_Calc();
 }
 float dVref_show;
@@ -335,14 +373,12 @@ void cpu_func()
     // gCurPv[1] = pv_sim[1].actual_current + 1.0f * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL1).f32;
     // gCurPv[2] = pv_sim[2].actual_current + 1.0f * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL1).f32;
     // gCurPv[3] = pv_sim[3].actual_current + 1.0f * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL1).f32;
-    gVolPv[0] = Sim_Get_NodeVoltage(boost_pv.circuit, 1) + 2.0f * AlgoFw_GaussianNoise_Generate_F32(&noise_bus_vol);
-    gCurPv[0] = boost_pv.pv1->base.current + 0.2f * AlgoFw_GaussianNoise_Generate_F32(&noise_a_currL1);
 
     double vol = gVolPv[0];
     double curr = gCurPv[0];
     double power = vol * curr;
 
-    if(cnt == 20000) {
+    if(cnt == CNTL_LOOP_FREQ) {
 
         // gPvData.channel_cntl[0].o_vref = 450;
         // gPvData.channel_cntl[1].o_vref = 450;
@@ -386,8 +422,9 @@ void cpu_func()
     if(gPvData.channel_cntl[0].curr_ave < 0.01f)
         gPvData.channel_cntl[0].curr_ave = 0.01f;
 
-    gPvData.bus_volt = pv_sim[0].actual_bus_voltage;
-    gPvData.bus_volt = Sim_Get_NodeVoltage(boost_pv.circuit, 3);
+    // gPvData.bus_volt = pv_sim[0].actual_bus_voltage;
+
+    // gPvData.bus_volt = Comp_DcExtract_F32_Run(&dc_extract_bus, Sim_Get_NodeVoltage(boost_pv.circuit, 3));
     gPvData.channel_cntl[0].volt_inst = gVolPv[0];
     gPvData.channel_cntl[0].curr_inst = gCurPv[0];
     gPvData.channel_cntl[0].power_inst = gPvData.channel_cntl[0].volt_inst * gPvData.channel_cntl[0].curr_inst;
@@ -435,20 +472,20 @@ void cpu_func()
     // gPwrLim = 6000;
 
     static float theta = 0;
-    theta += 104.0 * 3.1415926 / 20000.0;
+    theta += 104.0 * 3.1415926 / CNTL_LOOP_FREQ;
 
-    sina = sinf(theta) * 325 + 4.0f * AlgoFw_GaussianNoise_Generate_F32(&noise_bus_vol);
+    // sina = sinf(theta) * 325 + 4.0f * AlgoFw_GaussianNoise_Generate_F32(&noise_bus_vol);
     // sinb = sinf(theta + 1) * 2 + 3.0f * AlgoFw_GaussianNoise_Generate_F32(&noise_bus_vol).f32;
 
     if(cnt % 10 == 0) {
 
         // Comp_GCC_Feed_F32(&Gcc_handle, sina, sinb);
         // Comp_GCC_Compute_F32(&Gcc_handle, &Gcc_result);
-        Comp_Rms_Run_F32(&rms, sina);
+        // Comp_Rms_Run_F32(&rms, sina);
     }
     PV_FaultCheck_Run();
 
-    if(cnt % 2000 == 0) {
+    if(cnt % (int)(CNTL_LOOP_FREQ / 10) == 0) {
         Pv_Mppt_Run();
         // if(gPvData.channel_cntl[0].ch_state == CH_PV_WORKING)
         //     PVObserver_Update_SageHusa(
@@ -462,6 +499,7 @@ void cpu_func()
         //         &o_p_pv_hat);
     }
     // Pv_Set_Pwr_Limit(2000.0f);
+    // gPvData.channel_cntl[0].bus_volt_filter = Comp_DcExtract_F32_Run(&dc_extract_bus, gPvData.channel_cntl[0].bus_voltage);
 
     gDutyPv[0] = gPvData.channel_cntl[0].o_duty;
     gDutyPv[1] = gPvData.channel_cntl[1].o_duty;
@@ -484,7 +522,7 @@ void cpu_func()
     float pv_I = gPvData.channel_cntl[0].curr_ave;
     if(pv_I < 0.0f)
         pv_I = 0.0f;
-    float pv_Vbus = 480;
+    float pv_Vbus = 800;
     float pv_V = gPvData.channel_cntl[0].o_vref;
     float pv_k = 2 * pv_L * pv_f * pv_I;
     float pv_d = boost_pv.params.duty_cycle;
@@ -586,15 +624,15 @@ void cpu_func()
         //     boost_pv.params.duty_cycle = 0.98;
         // if(boost_pv.params.duty_cycle < 0.05)
         //     boost_pv.params.duty_cycle = 0.05;
-        
+
         // SimPV_SetDutyCycle(&pv_sim[0], gDutyPv[0]);
         // SimPV_SetDutyCycle(&pv_sim[1], gDutyPv[1]);
         // SimPV_SetDutyCycle(&pv_sim[2], gDutyPv[2]);
         // SimPV_SetDutyCycle(&pv_sim[3], gDutyPv[3]);
-        
-        boost_pv.params.duty_cycle = gPvData.channel_cntl[0].o_duty;
-    // Comp_Diff_Execute(&diff_pv_v, vol);
-    // Comp_Diff_Execute(&diff_pv_power, power);
+
+    boost_pv.params.duty_cycle = gPvData.channel_cntl[0].o_duty;
+// Comp_Diff_Execute(&diff_pv_v, vol);
+// Comp_Diff_Execute(&diff_pv_power, power);
 
 }
 float s_buf_x[128];
@@ -605,20 +643,20 @@ void thread_func20k()
     int isRuned_1 = 1;
     int isRuned_2 = 1;
     while(1) {
-        volatile int run_count_period = run_count % (int)(REALTIME_FREQ / 20000);
-        if(run_count_period < (int)(REALTIME_FREQ / 20000 / 4)) {
+        volatile int run_count_period = run_count % (int)(REALTIME_FREQ / CNTL_LOOP_FREQ);
+        if(run_count_period < (int)(REALTIME_FREQ / CNTL_LOOP_FREQ / 4)) {
             if(!isRuned_1) {
 
                 isRuned_1 = 1;
                 // duty+=0.000001*(err);
-                sim_time += 0.00005f;
+                sim_time += CNTL_LOOP_TIME;
                 cla_func();
                 cpu_func();
             }
         } else {
             isRuned_1 = 0;
         }
-        if(run_count_period > (int)(REALTIME_FREQ / 20000 / 4 * 3)) {
+        if(run_count_period > (int)(REALTIME_FREQ / CNTL_LOOP_FREQ / 4 * 3)) {
             if(isRuned_2)
                 continue;
             isRuned_2 = 1;
@@ -667,11 +705,11 @@ int setup_real_time_thread() {
         return -1;
     }
 
-    if(pthread_create(&busywait_thread_id20k, NULL, busywait_timer_thread20k, NULL) != 0) {
-        perror("pthread_create failed");
-        busywait_running = 0;
-        return -1;
-    }
+    // if(pthread_create(&busywait_thread_id20k, NULL, busywait_timer_thread20k, NULL) != 0) {
+    //     perror("pthread_create failed");
+    //     busywait_running = 0;
+    //     return -1;
+    // }
 
     return 0;
 }
